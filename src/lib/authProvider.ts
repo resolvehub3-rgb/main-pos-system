@@ -232,6 +232,56 @@ export async function verifyCashierPinWithSupabase(
   }
 }
 
+/**
+ * Verify a cashier solely by their unique 5-digit PIN within a shop
+ * (`verify_cashier_pin_by_code` RPC). Never exposes other cashiers or hashes.
+ */
+export async function verifyCashierPinByCodeWithSupabase(
+  client: SupabaseAuthClient,
+  params: { tenantId: string; pin: string }
+): Promise<CashierPinVerifyResult> {
+  let payload: unknown;
+  let error: { message: string } | null = null;
+  try {
+    ({ data: payload, error } = await client.rpc('verify_cashier_pin_by_code', {
+      p_tenant_id: params.tenantId,
+      p_pin: params.pin,
+    }));
+  } catch (err) {
+    return { status: 'unavailable', message: err instanceof Error ? err.message : String(err) };
+  }
+  if (error) {
+    return { status: 'unavailable', message: error.message };
+  }
+
+  const data = (payload ?? {}) as Record<string, unknown>;
+  switch (data.status) {
+    case 'ok': {
+      const user = pinUserFromPayload(data);
+      return user ? { status: 'ok', user } : { status: 'unavailable', message: 'Verifier returned no user.' };
+    }
+    case 'invalid': {
+      const attemptsLeft = typeof data.attempts_left === 'number' ? data.attempts_left : 0;
+      return { status: 'invalid', attemptsLeft, message: attemptsLeftMessage(attemptsLeft) };
+    }
+    case 'locked': {
+      const retryAfterMs =
+        typeof data.retry_after === 'number' ? Math.max(0, data.retry_after) * 1000 : PIN_LOCKOUT_MS;
+      return { status: 'locked', retryAfterMs, message: lockoutMessage(retryAfterMs) };
+    }
+    case 'inactive':
+      return {
+        status: 'inactive',
+        message: 'This cashier account has been deactivated. Please contact your shop owner.',
+      };
+    case 'no_pin':
+    case 'no_user':
+      return { status: data.status };
+    default:
+      return { status: 'unavailable', message: 'Verifier returned an unexpected response.' };
+  }
+}
+
 /** Result of `set_cashier_pin`; `retryLater` marks "queue and try again". */
 export type CashierPinSetResult =
   | { ok: true }
@@ -281,6 +331,8 @@ export async function setCashierPinWithSupabase(
       return { ok: false, message: 'Only this shop’s owner can assign a cashier PIN.' };
     case 'not_cashier':
       return { ok: false, message: 'A sign-in PIN applies to cashier accounts only.' };
+    case 'duplicate_pin':
+      return { ok: false, message: 'Another cashier already uses this 5-digit PIN. Generate a unique PIN.' };
     case 'invalid_pin':
       return { ok: false, message: 'PIN must be 4 to 6 digits.' };
     default:

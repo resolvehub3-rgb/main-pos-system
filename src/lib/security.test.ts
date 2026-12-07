@@ -319,3 +319,99 @@ test('loginWithPin restricts access to active cashiers only and locks after 5 wr
   assert.strictEqual(okAttempt.user?.role, 'cashier');
 });
 
+test('setCashierPin enforces unique 5-digit PINs per shop and loginWithPin(pin) auto-detects the cashier', async () => {
+  const reg = db.register({
+    full_name: 'AutoDetect Owner',
+    email: `autodetect_owner_${Date.now()}@example.com`,
+    phone: '+233 20 000 0030',
+    password: 'owner-strong-password',
+    role: 'shop_owner',
+    shop_name: 'AutoDetect Mart',
+  });
+  const owner = reg.user!;
+  const tenantId = owner.tenant_id!;
+
+  const cashierA = db.addUser({
+    full_name: 'Esi Till',
+    email: `esi_${Date.now()}@pin.samtill.internal`,
+    phone: '+233 20 000 0031',
+    role: 'cashier',
+    tenant_id: tenantId,
+    shop_name: 'AutoDetect Mart',
+    is_active: true,
+  });
+
+  const cashierB = db.addUser({
+    full_name: 'Kojo Till',
+    email: `kojo_${Date.now()}@pin.samtill.internal`,
+    phone: '+233 20 000 0032',
+    role: 'cashier',
+    tenant_id: tenantId,
+    shop_name: 'AutoDetect Mart',
+    is_active: true,
+  });
+
+  const setA = await db.setCashierPin(cashierA.id, '31415');
+  assert.strictEqual(setA.ok, true);
+
+  // Assigning the same 5-digit PIN to another cashier in the same shop must be rejected
+  const duplicate = await db.setCashierPin(cashierB.id, '31415');
+  assert.strictEqual(duplicate.ok, false);
+  assert.match(duplicate.message ?? '', /unique|already uses/i);
+
+  const uniquePin = await db.generateUniqueCashierPin(tenantId, cashierB.id);
+  assert.match(uniquePin, /^\d{5}$/);
+  assert.notStrictEqual(uniquePin, '31415');
+
+  const setB = await db.setCashierPin(cashierB.id, '92653');
+  assert.strictEqual(setB.ok, true);
+
+  db.logout();
+
+  // Single-argument loginWithPin(pin) automatically identifies cashierB without a dropdown selection
+  const detectedB = await db.loginWithPin('92653');
+  assert.strictEqual(detectedB.success, true);
+  assert.strictEqual(detectedB.user?.id, cashierB.id);
+  assert.strictEqual(detectedB.user?.role, 'cashier');
+
+  db.logout();
+
+  // Single-argument loginWithPin(pin) automatically identifies cashierA
+  const detectedA = await db.loginWithPin('31415');
+  assert.strictEqual(detectedA.success, true);
+  assert.strictEqual(detectedA.user?.id, cashierA.id);
+
+  // Deactivated cashier cannot sign in via PIN-only detection
+  db.setCurrentUser(owner);
+  db.toggleUserStatus(cashierA.id);
+  db.logout();
+  const inactiveRes = await db.loginWithPin('31415');
+  assert.strictEqual(inactiveRes.success, false);
+  assert.match(inactiveRes.message ?? '', /deactivated/i);
+
+  // 5 consecutive unknown PIN guesses trigger a 15-minute lookup lockout
+  for (let i = 1; i <= 4; i += 1) {
+    const wrong = await db.loginWithPin('11119');
+    assert.strictEqual(wrong.success, false);
+    assert.match(wrong.message ?? '', /attempt/i);
+  }
+  const locked = await db.loginWithPin('11119');
+  assert.strictEqual(locked.success, false);
+  assert.match(locked.message ?? '', /locked/i);
+
+  // Even cashierB's valid PIN is blocked while lookup lockout is active
+  const blockedDuringLock = await db.loginWithPin('92653');
+  assert.strictEqual(blockedDuringLock.success, false);
+  assert.match(blockedDuringLock.message ?? '', /locked/i);
+
+  // Owner issuing/resetting a PIN clears the lookup lockout cleanly
+  db.setCurrentUser(owner);
+  const resetAfterLock = await db.setCashierPin(cashierB.id, '82741');
+  assert.strictEqual(resetAfterLock.ok, true);
+  db.logout();
+
+  const resumed = await db.loginWithPin('82741');
+  assert.strictEqual(resumed.success, true);
+  assert.strictEqual(resumed.user?.id, cashierB.id);
+  db.logout();
+});

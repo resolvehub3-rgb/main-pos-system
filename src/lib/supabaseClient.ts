@@ -75,11 +75,13 @@ import {
   provisionStaffWithSupabase,
   setCashierPinWithSupabase,
   verifyCashierPinWithSupabase,
+  verifyCashierPinByCodeWithSupabase,
   type SupabaseAuthClient,
   type StaffProvisionResult,
 } from './authProvider.ts';
 import {
   attemptsLeftMessage,
+  generateCashierPin,
   hashPin,
   isValidCashierPin,
   lockoutMessage,
@@ -167,6 +169,8 @@ class DatabaseService {
   private realtimeChannel: any = null;
   /** In-flight platform adoption, so concurrent triggers join instead of racing. */
   private platformAdopt: Promise<void> | null = null;
+  private pinLookupFailedCount = 0;
+  private pinLookupLockedUntil?: string;
   private config: SupabaseConfig = {
     url: ENV_SUPABASE_URL,
     anonKey: ENV_SUPABASE_ANON_KEY,
@@ -2334,11 +2338,41 @@ class DatabaseService {
   }
 
   /**
+   * Generate a random 5-digit cashier PIN that does not collide with any
+   * existing cashier PIN hash on this shop/device.
+   */
+  public async generateUniqueCashierPin(
+    tenantId?: string,
+    excludeUserId?: string
+  ): Promise<string> {
+    const candidates = this.users.filter(
+      (u) =>
+        u.role === 'cashier' &&
+        u.id !== excludeUserId &&
+        (!tenantId || !u.tenant_id || u.tenant_id === tenantId) &&
+        Boolean(u.pin_hash)
+    );
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const pin = generateCashierPin();
+      let collision = false;
+      for (const other of candidates) {
+        if (await verifyPin(pin, other.pin_hash)) {
+          collision = true;
+          break;
+        }
+      }
+      if (!collision) return pin;
+    }
+    return generateCashierPin();
+  }
+
+  /**
    * Assign or reset a cashier's 5-digit POS login PIN.
    *
    * Security rules:
    *  - Only applies to accounts with `role === 'cashier'`.
    *  - Only a shop owner (for their own shop) or super admin may assign a PIN.
+   *  - Must be unique within the shop so PIN-only login identifies one cashier.
    *  - Plaintext PIN is never stored or mirrored; locally we keep a salted
    *    PBKDF2-SHA256 hash (`pin_hash`) for offline outages, and online we store
    *    a bcrypt hash in `public.cashier_pins` via `set_cashier_pin`.
@@ -2368,11 +2402,31 @@ class DatabaseService {
       return { ok: false, message: 'Only the shop owner can set or reset a cashier PIN.' };
     }
 
+    // Reject duplicate PINs across cashiers in the same shop so PIN-only
+    // detection never collides between two cashiers.
+    const peers = this.users.filter(
+      (u) =>
+        u.role === 'cashier' &&
+        u.id !== user.id &&
+        (!user.tenant_id || !u.tenant_id || u.tenant_id === user.tenant_id) &&
+        Boolean(u.pin_hash)
+    );
+    for (const peer of peers) {
+      if (await verifyPin(cleanPin, peer.pin_hash)) {
+        return {
+          ok: false,
+          message: 'Another cashier already uses this 5-digit PIN. Generate a unique PIN.',
+        };
+      }
+    }
+
     const localHash = await hashPin(cleanPin);
     user.pin_hash = localHash;
     delete user.pin;
     user.pin_failed_count = 0;
     user.pin_locked_until = undefined;
+    this.pinLookupFailedCount = 0;
+    this.pinLookupLockedUntil = undefined;
     this.saveState();
     this.notify();
 
@@ -2395,27 +2449,30 @@ class DatabaseService {
   }
 
   /**
-   * Sign a cashier into the Cashier POS interface using their 5-digit PIN.
+   * Sign a cashier into the Cashier POS interface using their unique 5-digit PIN.
    *
+   * Call with `(pin)` to automatically detect the cashier from their unique
+   * 5-digit PIN, or `(cashierId, pin)` when verifying a specific cashier id.
    * Strictly restricted to `role === 'cashier'` accounts — owners and super
    * admins must authenticate with email and password.
-   *
-   * Online: verifies against `verify_cashier_pin` RPC (bcrypt + server-side
-   * 5-attempt lockout). Offline / no-remote-PIN: falls back to the device's
-   * salted PBKDF2-SHA256 hash (`pin_hash`) with the same lockout policy.
    */
   public async loginWithPin(
-    cashierId: string,
-    pin: string
+    pinOrCashierId: string,
+    maybePin?: string
   ): Promise<{ success: boolean; user?: UserAccount; message?: string }> {
-    const cleanPin = pin.trim();
+    if (maybePin === undefined) {
+      return this.loginWithPinByCode(pinOrCashierId);
+    }
+
+    const cashierId = pinOrCashierId;
+    const cleanPin = maybePin.trim();
     if (!isValidCashierPin(cleanPin)) {
       return { success: false, message: 'Enter your 5-digit cashier PIN.' };
     }
 
     const user = this.users.find((u) => u.id === cashierId);
     if (!user) {
-      return { success: false, message: 'Select a cashier account to sign in.' };
+      return { success: false, message: 'Cashier account not found on this till.' };
     }
     if (user.role !== 'cashier') {
       return {
@@ -2441,18 +2498,7 @@ class DatabaseService {
       );
 
       if (remote.status === 'ok') {
-        user.full_name = remote.user.full_name || user.full_name;
-        user.shop_name = remote.user.shop_name || user.shop_name;
-        user.is_active = remote.user.is_active;
-        user.pin_failed_count = 0;
-        user.pin_locked_until = undefined;
-        // Cache a device-local PBKDF2 hash so this cashier can still open the
-        // till on this device during an offline outage. Never synced remotely.
-        if (!user.pin_hash) {
-          user.pin_hash = await hashPin(cleanPin).catch(() => user.pin_hash);
-        }
-        this.setCurrentUser(user);
-        return { success: true, user };
+        return this.completeRemotePinSignIn(remote.user, cleanPin, user);
       }
 
       if (remote.status === 'invalid' || remote.status === 'locked' || remote.status === 'inactive') {
@@ -2494,8 +2540,169 @@ class DatabaseService {
 
     user.pin_failed_count = 0;
     user.pin_locked_until = undefined;
+    this.pinLookupFailedCount = 0;
+    this.pinLookupLockedUntil = undefined;
     this.setCurrentUser(user);
     return { success: true, user };
+  }
+
+  private async completeRemotePinSignIn(
+    remoteUser: UserAccount,
+    cleanPin: string,
+    existingLocal?: UserAccount
+  ): Promise<{ success: boolean; user: UserAccount }> {
+    const target =
+      existingLocal ??
+      this.users.find((u) => u.id === remoteUser.id || toUuid(u.id) === toUuid(remoteUser.id));
+
+    if (target) {
+      target.full_name = remoteUser.full_name || target.full_name;
+      target.shop_name = remoteUser.shop_name || target.shop_name;
+      target.is_active = remoteUser.is_active;
+      target.pin_failed_count = 0;
+      target.pin_locked_until = undefined;
+      if (!target.pin_hash) {
+        target.pin_hash = await hashPin(cleanPin).catch(() => target.pin_hash);
+      }
+      this.pinLookupFailedCount = 0;
+      this.pinLookupLockedUntil = undefined;
+      this.setCurrentUser(target);
+      return { success: true, user: target };
+    }
+
+    const adopted: UserAccount = {
+      ...remoteUser,
+      role: 'cashier',
+      pin_hash: await hashPin(cleanPin).catch(() => undefined),
+      pin_failed_count: 0,
+    };
+    this.users.unshift(adopted);
+    this.pinLookupFailedCount = 0;
+    this.pinLookupLockedUntil = undefined;
+    this.setCurrentUser(adopted);
+    return { success: true, user: adopted };
+  }
+
+  private async loginWithPinByCode(
+    rawPin: string
+  ): Promise<{ success: boolean; user?: UserAccount; message?: string }> {
+    const cleanPin = rawPin.trim();
+    if (!isValidCashierPin(cleanPin)) {
+      return { success: false, message: 'Enter your 5-digit cashier PIN.' };
+    }
+
+    const globalLock = lockoutState(this.pinLookupFailedCount, this.pinLookupLockedUntil);
+    if (globalLock.locked) {
+      return { success: false, message: lockoutMessage(globalLock.remainingMs) };
+    }
+
+    const cashiers = this.users.filter((u) => u.role === 'cashier');
+
+    // Online path: detect and verify the cashier on the backend by unique PIN.
+    if (this.supabaseClient) {
+      const tenantIds = Array.from(
+        new Set(
+          [
+            ...cashiers.map((c) => c.tenant_id),
+            ...this.tenants.map((t) => t.id),
+          ].filter((id): id is string => Boolean(id))
+        )
+      );
+
+      for (const tenantId of tenantIds) {
+        const remote = await verifyCashierPinByCodeWithSupabase(
+          this.supabaseClient as SupabaseAuthClient,
+          { tenantId: toUuid(tenantId), pin: cleanPin }
+        );
+        if (remote.status === 'ok') {
+          if (remote.user.role !== 'cashier') {
+            return {
+              success: false,
+              message:
+                'PIN login is for cashiers only. Shop owners and admins must sign in with email and password.',
+            };
+          }
+          return this.completeRemotePinSignIn(remote.user, cleanPin);
+        }
+        if (remote.status === 'locked' || remote.status === 'inactive') {
+          return { success: false, message: remote.message };
+        }
+        if (remote.status === 'invalid') {
+          const localHit = await this.findLocalCashierByPin(cashiers, cleanPin);
+          if (localHit) {
+            return this.finishLocalPinMatch(localHit);
+          }
+          return { success: false, message: remote.message };
+        }
+        // 'no_pin' | 'no_user' | 'unavailable' -> continue to device-local hashes
+      }
+    }
+
+    const matched = await this.findLocalCashierByPin(cashiers, cleanPin);
+    if (matched) {
+      return this.finishLocalPinMatch(matched);
+    }
+
+    if (!cashiers.some((c) => Boolean(c.pin_hash))) {
+      return {
+        success: false,
+        message:
+          'No cashier PIN is configured on this till yet. Ask your shop owner to add a cashier under Staff.',
+      };
+    }
+
+    const priorExpired = Boolean(this.pinLookupLockedUntil);
+    const nextFailed = (priorExpired ? 0 : this.pinLookupFailedCount) + 1;
+    if (nextFailed >= PIN_MAX_ATTEMPTS) {
+      this.pinLookupFailedCount = nextFailed;
+      this.pinLookupLockedUntil = new Date(Date.now() + PIN_LOCKOUT_MS).toISOString();
+      return { success: false, message: lockoutMessage(PIN_LOCKOUT_MS) };
+    }
+    this.pinLookupFailedCount = nextFailed;
+    this.pinLookupLockedUntil = undefined;
+    return { success: false, message: attemptsLeftMessage(PIN_MAX_ATTEMPTS - nextFailed) };
+  }
+
+  private async findLocalCashierByPin(
+    cashiers: UserAccount[],
+    cleanPin: string
+  ): Promise<UserAccount | null> {
+    for (const candidate of cashiers) {
+      if (!candidate.pin_hash) continue;
+      if (await verifyPin(cleanPin, candidate.pin_hash)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  private finishLocalPinMatch(
+    matched: UserAccount
+  ): { success: boolean; user?: UserAccount; message?: string } {
+    if (matched.role !== 'cashier') {
+      return {
+        success: false,
+        message:
+          'PIN login is for cashiers only. Shop owners and admins must sign in with email and password.',
+      };
+    }
+    if (!matched.is_active) {
+      return {
+        success: false,
+        message: 'This cashier account has been deactivated. Please contact your shop owner.',
+      };
+    }
+    const lock = lockoutState(matched.pin_failed_count ?? 0, matched.pin_locked_until);
+    if (lock.locked) {
+      return { success: false, message: lockoutMessage(lock.remainingMs) };
+    }
+
+    matched.pin_failed_count = 0;
+    matched.pin_locked_until = undefined;
+    this.pinLookupFailedCount = 0;
+    this.pinLookupLockedUntil = undefined;
+    this.setCurrentUser(matched);
+    return { success: true, user: matched };
   }
 
   /**

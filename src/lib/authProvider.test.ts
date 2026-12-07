@@ -7,9 +7,11 @@ import {
   formatProvisionError,
   provisionStaffWithSupabase,
   resolveAuthUser,
+  setCashierPinWithSupabase,
   signInWithSupabase,
   signOutSupabase,
   signUpAndProvisionShop,
+  verifyCashierPinByCodeWithSupabase,
   type SupabaseAuthClient,
 } from './authProvider.ts';
 
@@ -673,3 +675,100 @@ test('signOutSupabase swallows a network failure so the user is never stranded',
   await signOutSupabase(client);
   assert.equal(calls.signOut, 1, 'the sign-out was still attempted');
 });
+
+/* -------------------------------------------------------------------------- */
+/* PIN-only cashier detection & unique PIN assignment                          */
+/* -------------------------------------------------------------------------- */
+
+test('verifyCashierPinByCodeWithSupabase resolves the matched cashier from the RPC', async () => {
+  const { client, calls } = makeStub({
+    rpc: (fn) => {
+      assert.equal(fn, 'verify_cashier_pin_by_code');
+      return {
+        data: {
+          status: 'ok',
+          id: 'cashier-uuid-1',
+          tenant_id: 'tenant-uuid-1',
+          shop_name: 'Osu Mart',
+          full_name: 'Esi Cashier',
+          email: 'esi@pin.samtill.internal',
+          phone: '+233240000001',
+          role: 'cashier',
+          is_active: true,
+          created_at: '2026-10-30T10:00:00.000Z',
+        },
+        error: null,
+      };
+    },
+  });
+
+  const res = await verifyCashierPinByCodeWithSupabase(client, {
+    tenantId: 'tenant-uuid-1',
+    pin: '48291',
+  });
+  assert.equal(res.status, 'ok');
+  if (res.status === 'ok') {
+    assert.equal(res.user.id, 'cashier-uuid-1');
+    assert.equal(res.user.role, 'cashier');
+  }
+  assert.deepEqual(calls.rpc[0].params, {
+    p_tenant_id: 'tenant-uuid-1',
+    p_pin: '48291',
+  });
+});
+
+test('verifyCashierPinByCodeWithSupabase surfaces invalid attempts, lockouts, and deactivated cashiers', async () => {
+  const invalidStub = makeStub({
+    rpc: () => ({ data: { status: 'invalid', attempts_left: 3 }, error: null }),
+  });
+  const invalid = await verifyCashierPinByCodeWithSupabase(invalidStub.client, {
+    tenantId: 'tenant-uuid-1',
+    pin: '00000',
+  });
+  assert.equal(invalid.status, 'invalid');
+  if (invalid.status === 'invalid') {
+    assert.equal(invalid.attemptsLeft, 3);
+    assert.match(invalid.message, /3 attempts/i);
+  }
+
+  const lockedStub = makeStub({
+    rpc: () => ({ data: { status: 'locked', retry_after: 900 }, error: null }),
+  });
+  const locked = await verifyCashierPinByCodeWithSupabase(lockedStub.client, {
+    tenantId: 'tenant-uuid-1',
+    pin: '00000',
+  });
+  assert.equal(locked.status, 'locked');
+  if (locked.status === 'locked') {
+    assert.match(locked.message, /locked/i);
+  }
+
+  const inactiveStub = makeStub({
+    rpc: () => ({ data: { status: 'inactive' }, error: null }),
+  });
+  const inactive = await verifyCashierPinByCodeWithSupabase(inactiveStub.client, {
+    tenantId: 'tenant-uuid-1',
+    pin: '48291',
+  });
+  assert.equal(inactive.status, 'inactive');
+  if (inactive.status === 'inactive') {
+    assert.match(inactive.message, /deactivated/i);
+  }
+});
+
+test('setCashierPinWithSupabase rejects duplicate PINs within the same shop without retryLater', async () => {
+  const { client } = makeStub({
+    rpc: () => ({ data: { status: 'duplicate_pin' }, error: null }),
+  });
+  const res = await setCashierPinWithSupabase(client, {
+    tenantId: 'tenant-uuid-1',
+    userId: 'cashier-uuid-2',
+    pin: '48291',
+  });
+  assert.equal(res.ok, false);
+  if (!res.ok) {
+    assert.equal(res.retryLater, undefined);
+    assert.match(res.message, /unique pin/i);
+  }
+});
+

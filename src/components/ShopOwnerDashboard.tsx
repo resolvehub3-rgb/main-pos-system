@@ -630,6 +630,9 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
     setStaffPin(generateCashierPin());
     setPinCopied(false);
     setShowAddStaffModal(true);
+    void db.generateUniqueCashierPin(currentTenant.id).then((uniquePin) => {
+      setStaffPin(uniquePin);
+    });
   };
 
   const handleCopyPin = async (pin: string, target: 'modal' | 'banner') => {
@@ -759,7 +762,7 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
     if (staff.role !== 'cashier' || resettingPinId) return;
     setResettingPinId(staff.id);
     try {
-      const nextPin = generateCashierPin();
+      const nextPin = await db.generateUniqueCashierPin(currentTenant.id, staff.id);
       const res = await db.setCashierPin(staff.id, nextPin);
       if (res.ok) {
         setStaffCreatedMsg('');
@@ -2854,7 +2857,9 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                       setStaffRole(nextRole);
                       setStaffError('');
                       if (nextRole === 'cashier') {
-                        setStaffPin(generateCashierPin());
+                        void db.generateUniqueCashierPin(currentTenant.id).then((uniquePin) => {
+                          setStaffPin(uniquePin);
+                        });
                       }
                     }}
                     className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
@@ -2896,9 +2901,11 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setStaffPin(generateCashierPin());
                           setPinCopied(false);
                           setStaffError('');
+                          void db.generateUniqueCashierPin(currentTenant.id).then((uniquePin) => {
+                            setStaffPin(uniquePin);
+                          });
                         }}
                         className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 hover:text-amber-950 cursor-pointer"
                       >
