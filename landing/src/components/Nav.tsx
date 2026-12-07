@@ -1,12 +1,26 @@
 import {useEffect, useState} from 'react';
 import {NAV_LINKS, SITE} from '../config/site';
+import {
+  fetchApprovalStatus,
+  subscribeToApproval,
+  type ApprovalStatus,
+} from '../lib/accountStatus';
+import {getCommerceAuth} from '../lib/commerceClient';
+import {resolveNavAccountAction} from '../lib/navAccount';
 import {navigateRoute} from '../lib/navigation';
+import {useAccountSession} from '../lib/useAccountSession';
+import {useCommerceConfig} from '../lib/useCommerceConfig';
 import {useHashRoute} from '../lib/useHashRoute';
 import SmartInstallButton from './SmartInstallButton';
 
 export default function Nav() {
   const [open, setOpen] = useState(false);
   const route = useHashRoute();
+  const {ready: configReady} = useCommerceConfig();
+  const {account, session} = useAccountSession();
+  const [approval, setApproval] = useState<ApprovalStatus | null>(null);
+
+  const userId = account?.userId ?? '';
 
   useEffect(() => {
     const onResize = () => {
@@ -15,6 +29,39 @@ export default function Nav() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  useEffect(() => {
+    const client = configReady ? getCommerceAuth() : null;
+    if (!client || !userId) {
+      setApproval(null);
+      return;
+    }
+
+    let active = true;
+    void fetchApprovalStatus(client, userId).then((result) => {
+      if (!active) return;
+      setApproval(result.ok ? result.status : 'unknown');
+    });
+
+    const unsubscribe = subscribeToApproval(client, userId, (status) => {
+      if (active) setApproval(status);
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [configReady, userId]);
+
+  const emailConfirmed = Boolean(session?.user?.email_confirmed_at);
+  const navAction = resolveNavAccountAction(
+    {
+      hasAccount: Boolean(account),
+      emailConfirmed,
+      approval,
+    },
+    SITE.loginUrl,
+  );
 
   return (
     <header className="sticky top-0 z-50 bg-navy-950 shadow-lg shadow-black/20">
@@ -71,10 +118,18 @@ export default function Nav() {
         <div className="hidden items-center gap-3 lg:flex shrink-0">
           <SmartInstallButton variant="nav" />
           <a
-            href={SITE.loginUrl}
+            href={navAction.href}
+            onClick={
+              navAction.kind === 'account'
+                ? (event) => {
+                    event.preventDefault();
+                    navigateRoute(navAction.href);
+                  }
+                : undefined
+            }
             className="inline-flex items-center whitespace-nowrap rounded-full bg-amber-700 px-5 py-2 text-sm font-bold text-white transition-colors hover:bg-amber-800"
           >
-            Login
+            {navAction.label}
           </a>
         </div>
 
@@ -127,11 +182,19 @@ export default function Nav() {
           </li>
           <li className="mt-2">
             <a
-              href={SITE.loginUrl}
-              onClick={() => setOpen(false)}
+              href={navAction.href}
+              onClick={
+                navAction.kind === 'account'
+                  ? (event) => {
+                      event.preventDefault();
+                      setOpen(false);
+                      navigateRoute(navAction.href);
+                    }
+                  : () => setOpen(false)
+              }
               className="block rounded-full bg-amber-700 px-5 py-3 text-center text-base font-bold text-white transition-colors hover:bg-amber-800"
             >
-              Login
+              {navAction.label}
             </a>
           </li>
         </ul>
@@ -139,3 +202,4 @@ export default function Nav() {
     </header>
   );
 }
+
