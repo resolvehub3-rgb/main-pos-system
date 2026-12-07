@@ -6,15 +6,24 @@ interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'id
   label: string;
   id: string;
   error?: string;
+  wrapperClassName?: string;
 }
 
-export default function TextField({label, id, error, type, className, ...inputProps}: TextFieldProps) {
+export default function TextField({
+  label,
+  id,
+  error,
+  type,
+  className,
+  wrapperClassName = 'mt-5 first:mt-0',
+  ...inputProps
+}: TextFieldProps) {
   const [revealed, setRevealed] = useState(false);
   const isPasswordField = type === 'password';
   const effectiveType = isPasswordField ? (revealed ? 'text' : 'password') : type;
 
   return (
-    <div className="mt-5 first:mt-0">
+    <div className={wrapperClassName}>
       <label htmlFor={id} className="block text-sm font-semibold text-navy-900">
         {label}
       </label>

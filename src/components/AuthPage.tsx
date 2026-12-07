@@ -263,79 +263,46 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     </p>
                   </div>
 
-                  {/* Sign In & Register Toggle Tabs — exclusively for Owner / Admin */}
-                  {loginMode === 'owner' && (
-                    <div className="inline-flex p-1 bg-slate-800/90 rounded-2xl border border-slate-700 self-start sm:self-auto">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTab('login');
-                          setErrorMsg('');
-                        }}
-                        className={`px-5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                          activeTab === 'login'
-                            ? 'bg-[#F28C28] text-white shadow-md shadow-orange-500/30'
-                            : 'text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        Sign In
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTab('register');
-                          setErrorMsg('');
-                        }}
-                        className={`px-5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
-                          activeTab === 'register'
-                            ? 'bg-[#F28C28] text-white shadow-md shadow-orange-500/30'
-                            : 'text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        Register
-                      </button>
-                    </div>
-                  )}
+                  {/* Mode Toggle Tabs in Header: Owner / Admin Login vs Cashier 5-Digit PIN */}
+                  <div className="inline-flex p-1 bg-slate-800/90 rounded-2xl border border-slate-700 self-start sm:self-auto flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginMode('owner');
+                        setActiveTab('login');
+                        setErrorMsg('');
+                      }}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                        loginMode === 'owner'
+                          ? 'bg-[#F28C28] text-white shadow-md shadow-orange-500/30'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Owner / Admin Login</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginMode('cashier');
+                        setActiveTab('login');
+                        setErrorMsg('');
+                      }}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                        loginMode === 'cashier'
+                          ? 'bg-[#F28C28] text-white shadow-md shadow-orange-500/30'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>Cashier 5-Digit PIN</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
               {/* Form Body Container */}
               <div className="p-6 sm:p-8 flex-1">
-                {/* Primary Mode Switcher: Owner / Admin Login vs Cashier 5-Digit PIN */}
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-2xl mb-5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLoginMode('owner');
-                      setErrorMsg('');
-                    }}
-                    className={`py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                      loginMode === 'owner'
-                        ? 'bg-white text-[#102A4C] shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>Owner / Admin Login</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLoginMode('cashier');
-                      setActiveTab('login');
-                      setErrorMsg('');
-                    }}
-                    className={`py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                      loginMode === 'cashier'
-                        ? 'bg-white text-[#102A4C] shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <KeyRound className="w-3.5 h-3.5 text-[#F28C28]" />
-                    <span>Cashier 5-Digit PIN</span>
-                  </button>
-                </div>
-
                 {autoLockNotice && (
                   <div
                     role="status"
