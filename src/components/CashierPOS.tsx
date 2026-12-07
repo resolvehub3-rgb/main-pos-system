@@ -37,6 +37,7 @@ import { useCustomerDisplayConnection } from '../lib/customerDisplayStatus';
 import { ReceiptPrinterModal } from './ReceiptPrinterModal';
 import { Product, CartItem, Sale, Tenant, CashRegisterShift, ParkedCart } from '../types';
 import { db } from '../lib/supabaseClient';
+import { triggerShiftClosingSmsNotification } from '../lib/smsClient';
 
 interface CashierPOSProps {
   currentTenant: Tenant;
@@ -491,8 +492,11 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
     if (!currentShift) return;
     const count = parseFloat(countedCash) || 0;
     const expected = currentShift.expected_cash ?? 0;
-    db.closeShift(currentShift.id, count, shiftCloseNotes);
+    const closedShift = db.closeShift(currentShift.id, count, shiftCloseNotes);
     setShowCloseShiftModal(false);
+    if (closedShift) {
+      void triggerShiftClosingSmsNotification(currentTenant.id, closedShift.id);
+    }
     alert(
       `Shift closed. Counted ${formatGHS(count)} against ${formatGHS(
         expected

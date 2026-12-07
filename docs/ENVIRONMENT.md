@@ -88,3 +88,16 @@ deploys to Vercel (see `docs/DEPLOYMENT.md`).
 3. Never commit `.env` files (`.gitignore` covers them; the repo tracks only
    `.env.example` with placeholders).
 4. Rotate anything that has ever been printed in a log, a screenshot or a chat.
+
+---
+
+## Automated SMS Financial Reporting (SasuSync) — Server-Only
+
+| Variable | Purpose |
+| --- | --- |
+| `SASUSYNC_API_KEY` | SasuSync v1 `X-API-Key` secret (never prefix with `VITE_`). |
+| `SASUSYNC_API_URL` | SasuSync base URL (`https://sms.sasusync.com`). |
+| `SASUSYNC_SENDER_ID` | Registered sender ID (`SamTillPOS`, max 11 chars). |
+| `SASUSYNC_SANDBOX` | `true` routes sends to `/smssandbox/v1/send`; `false` sends live SMS. |
+| `SASUSYNC_WEBHOOK_SECRET` | HMAC-SHA256 secret verifying `X-Webhook-Signature` on `/api/sms/webhook`. |
+| `CRON_SECRET` | Bearer / `x-cron-secret` authorizing `/api/cron/sms-reports` scheduler runs. |

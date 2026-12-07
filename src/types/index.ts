@@ -19,7 +19,10 @@ export interface Tenant {
   currency: string;
   is_active: boolean;
   subscription_status: 'active' | 'trial' | 'past_due' | 'suspended' | 'expired';
+  subscription_plan_code?: string | null;
+  subscription_started_at?: string | null;
   subscription_expires_at?: string | null;
+  timezone?: string;
   created_at: string;
 }
 
@@ -168,6 +171,7 @@ export interface Sale {
   tenant_id: string;
   branch_id: string;
   register_id?: string;
+  shift_id?: string;
   cashier_id: string;
   cashier_name: string;
   shop_name: string;
@@ -182,6 +186,11 @@ export interface Sale {
   payment_details?: {
     cash_tendered?: number;
     change_due?: number;
+    cash_amount?: number;
+    momo_amount?: number;
+    card_amount?: number;
+    bank_transfer_amount?: number;
+    other_amount?: number;
     momo_network?: string;
     momo_number?: string;
     momo_reference?: string;
@@ -265,6 +274,8 @@ export interface Expense {
   id: string;
   tenant_id: string;
   branch_id: string;
+  shift_id?: string;
+  payment_method?: PaymentMethod | string;
   category: string;
   amount: number;
   description: string;
@@ -343,4 +354,141 @@ export interface CashMovement {
   reason: string;
   created_at: string;
 }
+
+export type SmsReportType =
+  | 'SHIFT_CLOSING'
+  | 'DAILY_SUMMARY'
+  | 'MONTHLY_SUMMARY'
+  | 'TEST_SMS';
+
+export type SmsDeliveryStatus =
+  | 'pending'
+  | 'processing'
+  | 'submitted'
+  | 'delivered'
+  | 'failed';
+
+export interface SmsReportingSettings {
+  id?: string;
+  tenant_id: string;
+  recipient_phone: string;
+  shift_closing_enabled: boolean;
+  daily_summary_enabled: boolean;
+  monthly_summary_enabled: boolean;
+  daily_report_time: string; // HH:MM (24-hour local business time)
+  timezone: string; // IANA timezone, e.g. 'Africa/Accra'
+  last_successful_report_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SmsReportLog {
+  id: string;
+  tenant_id: string;
+  report_type: SmsReportType;
+  period_key: string;
+  reporting_period_start: string;
+  reporting_period_end: string;
+  shift_id?: string | null;
+  recipient_phone: string;
+  message_body: string;
+  message_parts: number;
+  status: SmsDeliveryStatus;
+  provider_task_id?: string | null;
+  provider_message_id?: string | null;
+  provider_response?: Record<string, unknown> | null;
+  failure_reason?: string | null;
+  retry_count: number;
+  next_retry_at?: string | null;
+  financial_snapshot?: Record<string, unknown> | null;
+  sent_at?: string | null;
+  delivered_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PaymentBreakdown {
+  cash: number;
+  mobileMoney: number;
+  card: number;
+  other: number;
+}
+
+export interface ShiftClosingFinancialReport {
+  tenantId: string;
+  businessName: string;
+  currency: string;
+  shiftId: string;
+  cashierId: string;
+  cashierName: string;
+  shiftStartTime: string;
+  shiftEndTime: string;
+  openingCash: number;
+  grossSales: number;
+  discounts: number;
+  refunds: number;
+  netSales: number;
+  payments: PaymentBreakdown;
+  completedTransactions: number;
+  refundedTransactions: number;
+  shiftExpenses: number;
+  cashExpenses: number;
+  cashRefunds: number;
+  cashPaidIn: number;
+  cashPaidOut: number;
+  expectedClosingCash: number;
+  actualCashCounted: number;
+  cashDifference: number; // actual - expected
+  reconciliationStatus: 'shortage' | 'surplus' | 'balanced';
+}
+
+export interface DailyFinancialReport {
+  tenantId: string;
+  businessName: string;
+  currency: string;
+  reportDate: string; // YYYY-MM-DD in business timezone
+  timezone: string;
+  periodStartIso: string;
+  periodEndIso: string;
+  grossSales: number;
+  discounts: number;
+  refunds: number;
+  netSales: number;
+  payments: PaymentBreakdown;
+  completedTransactions: number;
+  refundedTransactions: number;
+  operatingExpenses: number;
+  shiftsClosed: number;
+  cogsAvailable: boolean;
+  cogs: number | null;
+  grossProfit: number | null;
+}
+
+export interface MonthlyFinancialReport {
+  tenantId: string;
+  businessName: string;
+  currency: string;
+  monthKey: string; // YYYY-MM
+  monthLabel: string; // e.g. November 2026
+  timezone: string;
+  periodStartIso: string;
+  periodEndIso: string;
+  grossSales: number;
+  discounts: number;
+  refunds: number;
+  netSales: number;
+  payments: PaymentBreakdown;
+  operatingExpenses: number;
+  cogsAvailable: boolean;
+  cogs: number | null;
+  grossProfit: number | null;
+  operatingProfit: number | null;
+  completedTransactions: number;
+  refundedTransactions: number;
+  shiftsClosed: number;
+  totalCashShortage: number;
+  totalCashSurplus: number;
+  bestPerformingDay: { date: string; netSales: number } | null;
+}
+
 

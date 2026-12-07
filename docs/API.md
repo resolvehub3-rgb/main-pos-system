@@ -12,3 +12,12 @@ All endpoints are versioned under `/api/v1`.
 - `POST /api/v1/payments/paystack/webhook`: Cryptographically verified webhook for MoMo/card confirmation.
 - `GET /api/v1/reports/dashboard`: Summary KPIs (Net Sales, Gross Profit, Orders, Low Stock).
 - `GET /api/v1/health`: Service health check for container probes.
+
+### Automated SMS Reporting Endpoints (`/api/sms/*`)
+All routes verify Supabase Auth JWTs server-side and enforce tenant ownership/roles via `tenant_memberships`.
+- `GET /api/sms/settings` / `PUT /api/sms/settings`: Owner-only configuration (`recipient_phone`, toggles for Shift Closing / Daily Summary / Monthly Report, `daily_report_time`, `timezone`).
+- `GET /api/sms/history`: Owner-only audit & delivery status history (`?status=failed&refresh=true`).
+- `POST /api/sms/test`: Owner-only live SasuSync test message verification.
+- `POST /api/sms/shift-close`: Dispatches idempotent cashier shift-closing financial report after shift closure is saved (`cashier`, `shop_owner`, or `super_admin`).
+- `GET /api/sms/run-scheduled` / `POST /api/sms/run-scheduled` / `/api/cron/sms-reports`: Automated daily, monthly, and failed-retry runner protected by `CRON_SECRET` (`Authorization: Bearer <CRON_SECRET>` or `x-cron-secret`).
+- `POST /api/sms/webhook`: SasuSync delivery receipt webhook verified via HMAC-SHA256 `X-Webhook-Signature` using `SASUSYNC_WEBHOOK_SECRET`.

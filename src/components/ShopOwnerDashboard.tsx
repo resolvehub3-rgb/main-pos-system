@@ -57,6 +57,7 @@ import { playScannerBeep } from '../lib/sound';
 import { useTerminalSettings, updateTerminalSettings } from '../lib/terminalSettings';
 import { DEFAULT_RECEIPT_FOOTER, receiptFooterText } from '../lib/receiptFooter';
 import { DualScreenSetup } from './DualScreenSetup';
+import { SmsReportingSettings } from './SmsReportingSettings';
 import { assertImageFile, compressImage, readFileAsDataUrl } from '../lib/image';
 import {
   checkBridge,
@@ -291,6 +292,7 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
   // Expense modal
   const [showAddExpenseModal, setShowAddExpenseModal] = useState(false);
   const [expCategory, setExpCategory] = useState('Utilities');
+  const [expPaymentMethod, setExpPaymentMethod] = useState<'cash' | 'mobile_money' | 'bank_transfer'>('cash');
   const [expAmount, setExpAmount] = useState('150.00');
   const [expDesc, setExpDesc] = useState('');
 
@@ -564,6 +566,7 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
     db.addExpense({
       tenant_id: currentTenant.id,
       branch_id: 'branch-accra-main',
+      payment_method: expPaymentMethod,
       category: expCategory,
       amount: parseFloat(expAmount) || 0,
       description: expDesc || 'Operational store expense',
@@ -571,6 +574,7 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
     });
     setExpAmount('');
     setExpDesc('');
+    setExpPaymentMethod('cash');
     setShowAddExpenseModal(false);
   };
 
@@ -2237,6 +2241,15 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
 
           {/* Dual-Screen Setup — customer display on a second monitor */}
           <DualScreenSetup onOpenCustomerDisplay={onOpenCustomerDisplay} />
+
+          {/* Automated SMS Financial Reporting — strictly shop-owner accessible */}
+          {currentUser.role === 'shop_owner' && (
+            <SmsReportingSettings
+              tenantId={currentTenant.id}
+              businessName={currentTenant.name}
+              initialTimezone={currentTenant.timezone}
+            />
+          )}
           </div>
         )}
 
@@ -2467,6 +2480,23 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                     onChange={(e) => setExpAmount(e.target.value)}
                     className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-black text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
                   />
+                </div>
+
+                <div>
+                  <label className="block font-bold mb-1">Payment Source</label>
+                  <select
+                    value={expPaymentMethod}
+                    onChange={(e) =>
+                      setExpPaymentMethod(
+                        e.target.value as 'cash' | 'mobile_money' | 'bank_transfer',
+                      )
+                    }
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
+                  >
+                    <option value="cash">Cash Drawer (Deducts from cash reconciliation)</option>
+                    <option value="mobile_money">Mobile Money</option>
+                    <option value="bank_transfer">Bank Transfer</option>
+                  </select>
                 </div>
 
                 <div>

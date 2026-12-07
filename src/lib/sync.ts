@@ -26,6 +26,8 @@
  */
 import type {
   Branch,
+  CashMovement,
+  CashRegisterShift,
   Customer,
   Expense,
   InventoryMovement,
@@ -290,6 +292,7 @@ export function tenantRow(t: Tenant): Record<string, unknown> {
     receipt_footer: t.receipt_footer ?? null,
     tax_number: t.tax_number || null,
     currency: t.currency || 'GHS',
+    timezone: t.timezone || 'Africa/Accra',
     is_active: t.is_active,
     // `cancelled` is valid in the schema but not in the app's union.
     subscription_status: t.subscription_status === 'suspended' ? 'suspended' : t.subscription_status,
@@ -356,12 +359,45 @@ export function expenseRow(e: Expense): Record<string, unknown> {
     id: toUuid(e.id),
     tenant_id: uuidOrNull(e.tenant_id),
     branch_id: uuidOrNull(e.branch_id),
+    shift_id: uuidOrNull(e.shift_id),
+    payment_method: e.payment_method || 'cash',
     category: e.category,
     amount: e.amount,
     description: e.description || null,
     // The app stores an ISO timestamp; the column is a DATE.
     expense_date: (e.expense_date || e.created_at || new Date().toISOString()).slice(0, 10),
     created_at: e.created_at,
+  };
+}
+
+export function shiftRow(sh: CashRegisterShift): Record<string, unknown> {
+  return {
+    id: toUuid(sh.id),
+    tenant_id: uuidOrNull(sh.tenant_id),
+    branch_id: uuidOrNull(sh.branch_id),
+    register_id: uuidOrNull(sh.register_id),
+    cashier_id: uuidOrNull(sh.cashier_id),
+    cashier_name: sh.cashier_name || null,
+    opening_cash: sh.opening_cash,
+    closing_cash: sh.closing_cash ?? null,
+    expected_cash: sh.expected_cash,
+    cash_sales: sh.cash_sales,
+    start_time: sh.start_time,
+    end_time: sh.end_time || null,
+    status: sh.status,
+    notes: sh.notes || null,
+  };
+}
+
+export function cashMovementRow(cm: CashMovement): Record<string, unknown> {
+  return {
+    id: toUuid(cm.id),
+    tenant_id: uuidOrNull(cm.tenant_id),
+    shift_id: uuidOrNull(cm.shift_id),
+    type: cm.type,
+    amount: cm.amount,
+    reason: cm.reason || '',
+    created_at: cm.created_at,
   };
 }
 
@@ -448,6 +484,7 @@ export function saleRow(s: Sale): Record<string, unknown> {
     tenant_id: uuidOrNull(s.tenant_id),
     branch_id: uuidOrNull(s.branch_id),
     register_id: uuidOrNull(s.register_id),
+    shift_id: uuidOrNull(s.shift_id),
     cashier_id: uuidOrNull(s.cashier_id),
     cashier_name: s.cashier_name || null,
     shop_name: s.shop_name || null,
@@ -588,6 +625,12 @@ export const syncCategory = (c: SyncClient, cat: ProductCategory): void =>
 
 export const syncMovement = (c: SyncClient, m: InventoryMovement): void =>
   pushChild(c, 'inventory_movements', m.tenant_id, tenantLookup, movementRow(m));
+
+export const syncShift = (c: SyncClient, sh: CashRegisterShift): void =>
+  pushChild(c, 'cash_register_shifts', sh.tenant_id, tenantLookup, shiftRow(sh));
+
+export const syncCashMovement = (c: SyncClient, cm: CashMovement): void =>
+  pushChild(c, 'cash_movements', cm.tenant_id, tenantLookup, cashMovementRow(cm));
 
 export function syncAudit(
   c: SyncClient,

@@ -14,6 +14,7 @@ import './account-logic.test.ts';
 import './approval-logic.test.ts';
 import './status.test.ts';
 import './checkout-flow.test.ts';
+import './sms-api.test.ts';
 import {runAll} from './harness.ts';
 
 console.log('SamTill commerce — local unit tests\n');

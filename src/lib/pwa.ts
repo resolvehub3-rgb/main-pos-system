@@ -243,6 +243,10 @@ export function initInstallPrompt(): void {
   }
 }
 
+export interface PwaInstallSnapshot {
+  state: PwaInstallState;
+}
+
 /** Current honest 3-state PWA install status. */
 export function getPwaInstallState(): PwaInstallState {
   return resolveInstallState({
@@ -251,6 +255,11 @@ export function getPwaInstallState(): PwaInstallState {
     appInstalledRecorded: readRecordedInstalled(),
     hasPromptEvent: deferredInstallPrompt !== null,
   });
+}
+
+/** Snapshot wrapper consumed by landing install controls. */
+export function getPwaInstallSnapshot(): PwaInstallSnapshot {
+  return { state: getPwaInstallState() };
 }
 
 /** True when a real browser install prompt is ready to be shown. */

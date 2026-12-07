@@ -15,7 +15,10 @@
  */
 import type {
   Branch,
+  CashMovement,
+  CashRegisterShift,
   Customer,
+  Expense,
   Product,
   ProductCategory,
   Sale,
@@ -108,6 +111,7 @@ export function adoptSale(raw: Record<string, unknown>): Sale {
     tenant_id: text(raw.tenant_id),
     branch_id: text(raw.branch_id),
     register_id: optionalText(raw.register_id),
+    shift_id: optionalText(raw.shift_id),
     cashier_id: text(raw.cashier_id),
     cashier_name: text(raw.cashier_name),
     shop_name: text(raw.shop_name),
@@ -182,6 +186,10 @@ export function adoptTenant(raw: Record<string, unknown>): Tenant {
     subscription_status: SUBSCRIPTION_STATUSES.has(status)
       ? (status as Tenant['subscription_status'])
       : 'suspended',
+    subscription_plan_code: optionalText(raw.subscription_plan_code) ?? null,
+    subscription_started_at: optionalText(raw.subscription_started_at) ?? null,
+    subscription_expires_at: optionalText(raw.subscription_expires_at) ?? null,
+    timezone: optionalText(raw.timezone) || 'Africa/Accra',
     created_at: text(raw.created_at),
   };
 }
@@ -222,6 +230,53 @@ export function adoptUser(raw: Record<string, unknown>): UserAccount {
     role: USER_ROLES.has(role) ? role : 'cashier',
     phone: text(raw.phone),
     is_active: raw.is_active !== false,
+    created_at: text(raw.created_at),
+  };
+}
+
+export function adoptShift(raw: Record<string, unknown>): CashRegisterShift {
+  const status = text(raw.status);
+  return {
+    id: text(raw.id),
+    tenant_id: text(raw.tenant_id),
+    branch_id: text(raw.branch_id) || 'branch-main',
+    register_id: text(raw.register_id) || 'reg-01',
+    cashier_id: text(raw.cashier_id),
+    cashier_name: text(raw.cashier_name),
+    opening_cash: number(raw.opening_cash),
+    closing_cash: typeof raw.closing_cash === 'number' ? raw.closing_cash : undefined,
+    expected_cash: number(raw.expected_cash),
+    cash_sales: number(raw.cash_sales),
+    start_time: text(raw.start_time),
+    end_time: optionalText(raw.end_time),
+    status: status === 'closed' ? 'closed' : 'open',
+    notes: optionalText(raw.notes),
+  };
+}
+
+export function adoptCashMovement(raw: Record<string, unknown>): CashMovement {
+  return {
+    id: text(raw.id),
+    tenant_id: text(raw.tenant_id),
+    shift_id: text(raw.shift_id),
+    type: raw.type === 'cash_in' ? 'cash_in' : 'cash_out',
+    amount: number(raw.amount),
+    reason: text(raw.reason),
+    created_at: text(raw.created_at),
+  };
+}
+
+export function adoptExpense(raw: Record<string, unknown>): Expense {
+  return {
+    id: text(raw.id),
+    tenant_id: text(raw.tenant_id),
+    branch_id: text(raw.branch_id) || 'branch-main',
+    shift_id: optionalText(raw.shift_id),
+    payment_method: optionalText(raw.payment_method) || 'cash',
+    category: text(raw.category),
+    amount: number(raw.amount),
+    description: text(raw.description),
+    expense_date: text(raw.expense_date),
     created_at: text(raw.created_at),
   };
 }

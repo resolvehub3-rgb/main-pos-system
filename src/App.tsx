@@ -41,6 +41,7 @@ import { getDualScreenSettings, useDualScreenSettings } from './lib/dualScreenSe
 import { isStandalone } from './lib/pwa';
 import { tryMaximizeWindow } from './lib/windowMaximize';
 import { clearActiveCart, loadActiveCart, saveActiveCart } from './lib/cartPersist';
+import { initSmsOutboxAutoFlush } from './lib/smsClient';
 import { ArrowLeft, Store } from 'lucide-react';
 
 export default function App() {
@@ -118,6 +119,11 @@ export default function App() {
     });
     return () => unsubscribe();
   }, [currentUser]);
+
+  // Flush any offline shift-closing SMS notifications automatically when back online
+  useEffect(() => {
+    return initSmsOutboxAutoFlush();
+  }, []);
 
   // The address bar must show the signed-in role's own URL, never the auth
   // page the operator happened to arrive on. Sign-in, session restore, a

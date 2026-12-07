@@ -10,6 +10,19 @@ import {POST as verifyPost} from './landing/api/verify.ts';
 import {GET as subscriptionGet, POST as subscriptionPost} from './landing/api/subscription.ts';
 import {GET as contactGet, POST as contactPost} from './landing/api/contact.ts';
 import {POST as paystackWebhookPost} from './landing/api/webhooks/paystack.ts';
+import {
+  GET as smsSettingsGet,
+  POST as smsSettingsPost,
+  PUT as smsSettingsPut,
+} from './landing/api/sms/settings.ts';
+import {GET as smsHistoryGet} from './landing/api/sms/history.ts';
+import {POST as smsTestPost} from './landing/api/sms/test.ts';
+import {POST as smsShiftClosePost} from './landing/api/sms/shift-close.ts';
+import {
+  GET as smsScheduledGet,
+  POST as smsScheduledPost,
+} from './landing/api/sms/run-scheduled.ts';
+import {POST as smsWebhookPost} from './landing/api/sms/webhook.ts';
 import {apiError} from './landing/api/_lib/http.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -94,6 +107,24 @@ async function start(): Promise<void> {
     return adapt(contactGet)(req, res);
   });
   apiRouter.all('/webhooks/paystack', adapt(paystackWebhookPost));
+  apiRouter.all('/sms/settings', (req, res) => {
+    const method = req.method.toUpperCase();
+    if (method === 'PUT') return adapt(smsSettingsPut)(req, res);
+    if (method === 'POST') return adapt(smsSettingsPost)(req, res);
+    return adapt(smsSettingsGet)(req, res);
+  });
+  apiRouter.all('/sms/history', adapt(smsHistoryGet));
+  apiRouter.all('/sms/test', adapt(smsTestPost));
+  apiRouter.all('/sms/shift-close', adapt(smsShiftClosePost));
+  apiRouter.all('/sms/run-scheduled', (req, res) => {
+    if (req.method.toUpperCase() === 'POST') return adapt(smsScheduledPost)(req, res);
+    return adapt(smsScheduledGet)(req, res);
+  });
+  apiRouter.all('/cron/sms-reports', (req, res) => {
+    if (req.method.toUpperCase() === 'POST') return adapt(smsScheduledPost)(req, res);
+    return adapt(smsScheduledGet)(req, res);
+  });
+  apiRouter.all('/sms/webhook', adapt(smsWebhookPost));
   apiRouter.use((_req, res) => {
     void sendWebResponse(res, apiError(404, 'not_found', 'API endpoint not found.'));
   });

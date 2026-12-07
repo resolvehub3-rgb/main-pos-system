@@ -310,3 +310,9 @@ Requires Stage B/C (server-side) — **not yet verifiable without the migration*
 3. Email delivery: Resend account + domain, or Supabase hosted SMTP?
 4. Automatic email-keyed mapping vs controlled shop-owner re-invitation for legacy accounts.
 5. ~~Code-signing certificate purchase (SmartScreen trust for the installer).~~ — obsolete: the Windows installer has been removed; SamTill ships as a PWA installed via the browser.
+
+## 8. Automated SMS Financial Reporting Security (SasuSync)
+
+- **Server-Only Secrets**: `SASUSYNC_API_KEY`, `SASUSYNC_WEBHOOK_SECRET`, `CRON_SECRET`, and `SUPABASE_SERVICE_ROLE_KEY` remain strictly in server environment variables and are never exposed to Vite bundles or client state.
+- **Role & Tenant Isolation**: `sms_reporting_settings` and `sms_report_logs` enforce owner-only RLS policies (`public.is_tenant_owner(tenant_id)`). Server API routes (`/api/sms/settings`, `/api/sms/history`, `/api/sms/test`) validate Supabase Auth JWTs and verify active `shop_owner` membership via `tenant_memberships`, rejecting cashiers and cross-tenant requests with HTTP `403`.
+- **Idempotency & Fail-Closed Guarantees**: Duplicate reports are blocked by Postgres partial unique index `sms_report_logs_idempotent_uidx(tenant_id, report_type, period_key)` alongside SasuSync `Idempotency-Key` headers. Missing server credentials return HTTP `503` without fabricating data. Delivery webhooks verify raw request bytes against HMAC-SHA256 `X-Webhook-Signature`.

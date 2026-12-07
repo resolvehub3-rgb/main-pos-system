@@ -42,6 +42,8 @@ import {
   syncSale,
   syncCategory,
   syncMovement,
+  syncShift,
+  syncCashMovement,
   syncAudit,
   setTenantLookup,
   toUuid,
@@ -51,10 +53,13 @@ import {
 } from './sync.ts';
 import {
   adoptBranch,
+  adoptCashMovement,
   adoptCategory,
   adoptCustomer,
+  adoptExpense,
   adoptProduct,
   adoptSale,
+  adoptShift,
   adoptTenant,
   adoptUser,
 } from './mirrorRows.ts';
@@ -333,6 +338,46 @@ class DatabaseService {
     return this.supabaseClient;
   }
 
+  /** Return the current Supabase Auth JWT access token for authenticated server API calls. */
+  public async getAuthAccessToken(): Promise<string | null> {
+    if (!this.supabaseClient) return null;
+    try {
+      const { data } = await this.supabaseClient.auth.getSession();
+      return data?.session?.access_token ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Reload a tenant's server-authoritative subscription fields after Paystack verification. */
+  public async refreshTenantBilling(tenantId: string): Promise<boolean> {
+    if (!this.supabaseClient || !tenantId) return false;
+    try {
+      const targetUuid = toUuid(tenantId);
+      const { data, error } = await this.supabaseClient
+        .from('tenants')
+        .select('*')
+        .eq('id', targetUuid)
+        .limit(1);
+      if (error || !data?.length) return false;
+      const adopted = adoptTenant(data[0] as Record<string, unknown>);
+      bindMirrorId(adopted.id);
+      const existing = this.tenants.find(
+        (t) => t.id === tenantId || toUuid(t.id) === targetUuid
+      );
+      if (existing) {
+        Object.assign(existing, adopted, { id: existing.id });
+      } else {
+        this.tenants.push(adopted);
+      }
+      this.notify();
+      return true;
+    } catch (err) {
+      console.warn('refreshTenantBilling failed:', err);
+      return false;
+    }
+  }
+
   public async updateSupabaseConfig(url: string, anonKey: string): Promise<boolean> {
     this.config.url = url.trim();
     this.config.anonKey = anonKey.trim();
@@ -426,6 +471,13 @@ class DatabaseService {
           .on('postgres_changes', { event: '*', schema: 'public', table: 'users' }, (payload) => {
             this.handleRealtimeUser(payload);
           })
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'cash_register_shifts' },
+            (payload) => {
+              this.handleRealtimeShift(payload);
+            }
+          )
           .subscribe();
       } catch (rtErr) {
         console.warn('Supabase Realtime subscription note:', rtErr);
@@ -576,18 +628,22 @@ class DatabaseService {
         n('categories', this.categories),
         n('products', this.products),
         n('customers', this.customers),
+        n('shifts', this.shifts),
+        n('cashMovements', this.cashMovements),
         n('expenses', this.expenses),
         n('sales', this.sales),
         n('movements', this.movements),
       ].filter(Boolean);
 
-      // Order matters: tenants first, then everything that may reference one.
+      // Order matters: tenants first, then shifts/branches/products before sales.
       this.tenants.forEach((t) => syncTenant(c, t));
       this.branches.forEach((b) => syncBranch(c, b));
       this.users.forEach((u) => syncUser(c, u));
       this.categories.forEach((cat) => syncCategory(c, cat));
       this.products.forEach((p) => syncProduct(c, p));
       this.customers.forEach((cu) => syncCustomer(c, cu));
+      this.shifts.forEach((sh) => syncShift(c, sh));
+      this.cashMovements.forEach((cm) => syncCashMovement(c, cm));
       this.expenses.forEach((e) => syncExpense(c, e));
       this.movements.forEach((m) => syncMovement(c, m));
       this.sales.forEach((s) => syncSale(c, s));
@@ -704,6 +760,16 @@ class DatabaseService {
       this.resolveEchoId(payload),
       payload.new,
       adoptUser,
+    );
+  }
+
+  private handleRealtimeShift(payload: any) {
+    this.mergeRealtimeRow(
+      this.shifts,
+      payload.eventType,
+      this.resolveEchoId(payload),
+      payload.new,
+      adoptShift,
     );
   }
 
@@ -1469,6 +1535,7 @@ class DatabaseService {
       tenant_id: saleInput.tenant_id,
       branch_id: saleInput.branch_id,
       register_id: saleInput.register_id || 'reg-01',
+      shift_id: activeShift.id,
       shop_name: saleInput.shop_name,
       cashier_id: saleInput.cashier_id,
       cashier_name: saleInput.cashier_name,
@@ -1487,14 +1554,20 @@ class DatabaseService {
 
     this.sales.unshift(newSale);
 
-    // If sale was cash, update current shift cash (the shift was resolved
-    // and required at the top of this method)
-    if (saleInput.payment_method === 'cash') {
-      activeShift.cash_sales += total;
-      activeShift.expected_cash += total;
+    // If sale involved physical cash (cash or split with cash_amount), update current shift cash.
+    const cashPortion =
+      saleInput.payment_method === 'cash'
+        ? total
+        : saleInput.payment_method === 'split'
+        ? Math.max(0, Number(saleInput.payment_details?.cash_amount) || 0)
+        : 0;
+    if (cashPortion > 0) {
+      activeShift.cash_sales += cashPortion;
+      activeShift.expected_cash += cashPortion;
     }
 
     if (this.supabaseClient) {
+      syncShift(this.supabaseClient, activeShift);
       syncSale(this.supabaseClient, newSale);
     }
 
@@ -1507,6 +1580,27 @@ class DatabaseService {
     if (!sale || sale.status === 'refunded') return false;
 
     sale.status = 'refunded';
+
+    // Deduct cash refunds from the physical drawer if the shift is still open
+    const cashRefund =
+      sale.payment_method === 'cash'
+        ? sale.total_amount
+        : sale.payment_method === 'split'
+        ? Math.max(0, Number(sale.payment_details?.cash_amount) || 0)
+        : 0;
+    const targetShift = this.shifts.find(
+      (s) =>
+        s.status === 'open' &&
+        (sale.shift_id
+          ? s.id === sale.shift_id
+          : s.tenant_id === sale.tenant_id && sale.created_at >= s.start_time)
+    );
+    if (targetShift && cashRefund > 0) {
+      targetShift.expected_cash -= cashRefund;
+      if (this.supabaseClient) {
+        syncShift(this.supabaseClient, targetShift);
+      }
+    }
 
     // Restock all items back into sellable inventory (stock-in movements)
     sale.items.forEach((item) => {
@@ -1722,7 +1816,7 @@ class DatabaseService {
     openingCash: number
   ): CashRegisterShift {
     const newShift: CashRegisterShift = {
-      id: `shift-${Date.now()}`,
+      id: `shift-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       tenant_id: tenantId,
       branch_id: branchId,
       register_id: 'reg-01',
@@ -1735,6 +1829,9 @@ class DatabaseService {
       status: 'open',
     };
     this.shifts.unshift(newShift);
+    if (this.supabaseClient) {
+      syncShift(this.supabaseClient, newShift);
+    }
     this.notify();
     return newShift;
   }
@@ -1751,6 +1848,10 @@ class DatabaseService {
     shift.status = 'closed';
     shift.closing_cash = actualCash;
     shift.notes = notes;
+
+    if (this.supabaseClient) {
+      syncShift(this.supabaseClient, shift);
+    }
 
     this.notify();
     return shift;
@@ -1803,7 +1904,7 @@ class DatabaseService {
     reason: string
   ): CashMovement {
     const newMovement: CashMovement = {
-      id: `cm-${Date.now()}`,
+      id: `cm-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       tenant_id: tenantId,
       shift_id: shiftId,
       type,
@@ -1821,6 +1922,13 @@ class DatabaseService {
       } else {
         activeShift.expected_cash -= amount;
       }
+      if (this.supabaseClient) {
+        syncShift(this.supabaseClient, activeShift);
+      }
+    }
+
+    if (this.supabaseClient) {
+      syncCashMovement(this.supabaseClient, newMovement);
     }
 
     this.notify();
@@ -1865,10 +1973,20 @@ class DatabaseService {
   public addExpense(exp: Omit<Expense, 'id' | 'created_at'>): Expense {
     const newExp: Expense = {
       ...exp,
-      id: `exp-${Date.now()}`,
+      payment_method: exp.payment_method || 'cash',
+      id: `exp-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       created_at: new Date().toISOString(),
     };
     this.expenses.unshift(newExp);
+    if (newExp.shift_id && newExp.payment_method === 'cash') {
+      const targetShift = this.shifts.find((s) => s.id === newExp.shift_id && s.status === 'open');
+      if (targetShift) {
+        targetShift.expected_cash -= newExp.amount;
+        if (this.supabaseClient) {
+          syncShift(this.supabaseClient, targetShift);
+        }
+      }
+    }
     if (this.supabaseClient) {
       syncExpense(this.supabaseClient, newExp);
     }
@@ -2248,7 +2366,7 @@ class DatabaseService {
       if (error) {
         console.warn('Remote sign-in could not load the shop:', error.message);
       } else if (data?.length) {
-        const tenant = data[0] as Tenant;
+        const tenant = adoptTenant(data[0] as Record<string, unknown>);
         bindMirrorId(tenant.id);
         this.tenants.push(tenant);
       }
@@ -2300,6 +2418,39 @@ class DatabaseService {
     if (!this.customers.some((c) => c.tenant_id === tenantId)) {
       await this.adoptRows('the customers', this.customers, adoptCustomer, () =>
         client.from('customers').select('*').eq('tenant_id', tenantId)
+      );
+    }
+
+    if (!this.shifts.some((sh) => sh.tenant_id === tenantId)) {
+      await this.adoptRows('the shifts', this.shifts, adoptShift, () =>
+        client
+          .from('cash_register_shifts')
+          .select('*')
+          .eq('tenant_id', tenantId)
+          .order('start_time', { ascending: false })
+          .limit(200)
+      );
+    }
+
+    if (!this.cashMovements.some((cm) => cm.tenant_id === tenantId)) {
+      await this.adoptRows('the cash movements', this.cashMovements, adoptCashMovement, () =>
+        client
+          .from('cash_movements')
+          .select('*')
+          .eq('tenant_id', tenantId)
+          .order('created_at', { ascending: false })
+          .limit(500)
+      );
+    }
+
+    if (!this.expenses.some((e) => e.tenant_id === tenantId)) {
+      await this.adoptRows('the expenses', this.expenses, adoptExpense, () =>
+        client
+          .from('expenses')
+          .select('*')
+          .eq('tenant_id', tenantId)
+          .order('created_at', { ascending: false })
+          .limit(500)
       );
     }
 
