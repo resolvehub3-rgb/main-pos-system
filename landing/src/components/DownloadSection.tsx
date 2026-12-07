@@ -43,17 +43,50 @@ export default function DownloadSection() {
             Install &amp; Download
           </p>
           <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-navy-900 sm:text-4xl">
-            Install SamTill POS on your counter computer or mobile device
+            Windows (.exe) for Cashiers &amp; Mobile PWA for Owners
           </h1>
           <p className="mt-4 max-w-3xl text-lg leading-relaxed text-slate-600">
-            SamTill is an installable Progressive Web App (PWA). Installing puts SamTill POS in its
-            own dedicated app window — separate from browser tabs — opening directly to your POS
-            login and terminal.
+            Register an account to download the Windows desktop installer (<span className="font-mono text-base">.exe</span>)
+            for cashier counters with built-in USB/LAN thermal printing and cash drawer support, or
+            install the Progressive Web App (PWA) on mobile devices for Shop Owners and Super-Admins.
           </p>
         </Reveal>
 
-        <Reveal delayMs={80}>
-          <div className="mt-10 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+        <Reveal delayMs={60}>
+          <div className="mt-10 rounded-2xl border border-amber-200 bg-white p-6 shadow-sm sm:p-8">
+            <div className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
+              <div>
+                <span className="inline-flex items-center rounded-full bg-amber-100 px-3 py-1 text-xs font-bold uppercase tracking-wide text-amber-800">
+                  Cashier Counter PC · Windows (.exe)
+                </span>
+                <h2 className="mt-3 text-xl font-extrabold text-navy-950">
+                  Download SamTillPOS.exe (Windows Desktop Installer)
+                </h2>
+                <p className="mt-1 max-w-2xl text-sm text-slate-600">
+                  Direct ESC/POS receipt printing, RJ11 cash drawer kick, and Monitor-2 customer
+                  display are built in — no separate print-bridge terminal needed.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <a
+                  href="#/register"
+                  className="inline-flex items-center justify-center rounded-full bg-amber-700 px-7 py-3.5 text-sm font-bold text-white transition-colors hover:bg-amber-800"
+                >
+                  Register to Download .exe
+                </a>
+                <a
+                  href="#/account"
+                  className="inline-flex items-center justify-center rounded-full border-2 border-navy-900 px-6 py-3.5 text-sm font-bold text-navy-900 transition-colors hover:border-amber-600 hover:text-amber-700"
+                >
+                  Signed In? Download →
+                </a>
+              </div>
+            </div>
+          </div>
+        </Reveal>
+
+        <Reveal delayMs={90}>
+          <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
             <div className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
               <div>
                 <span
@@ -66,20 +99,20 @@ export default function DownloadSection() {
                   }`}
                 >
                   {status === 'installed'
-                    ? 'Installed on this device'
+                    ? 'PWA Installed on this device'
                     : status === 'installable'
-                      ? 'Ready for instant browser install'
-                      : 'Manual browser installation available'}
+                      ? 'Mobile & Web PWA ready'
+                      : 'Owners & Super-Admins · Mobile / Web PWA'}
                 </span>
                 <h2 className="mt-3 text-xl font-extrabold text-navy-950">
                   {status === 'installed'
-                    ? 'SamTill POS is installed and ready'
-                    : 'Install SamTill POS App'}
+                    ? 'SamTill PWA is installed and ready'
+                    : 'Install Mobile / Web App (PWA)'}
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
                   {status === 'installed'
-                    ? 'Launch the installed POS workspace directly at /app/.'
-                    : 'Opens directly into the isolated SamTill POS workspace (/app/login).'}
+                    ? 'Launch the installed Owner, Super-Admin, or POS workspace directly at /app/.'
+                    : 'Keep SamTill on Android, iPhone, or laptop so Owners & Super-Admins can update products and monitor sales anytime.'}
                 </p>
               </div>
 
@@ -87,17 +120,17 @@ export default function DownloadSection() {
                 {status === 'installed' ? (
                   <a
                     href={SITE.webAppUrl}
-                    className="inline-flex items-center justify-center rounded-full bg-amber-700 px-7 py-3.5 text-sm font-bold text-white transition-colors hover:bg-amber-800"
+                    className="inline-flex items-center justify-center rounded-full bg-navy-900 px-7 py-3.5 text-sm font-bold text-white transition-colors hover:bg-navy-800"
                   >
-                    Open SamTill
+                    Open SamTill PWA
                   </a>
                 ) : (
                   <button
                     type="button"
                     onClick={() => void handleInstallClick()}
-                    className="inline-flex items-center justify-center rounded-full bg-amber-700 px-7 py-3.5 text-sm font-bold text-white transition-colors hover:bg-amber-800"
+                    className="inline-flex items-center justify-center rounded-full bg-navy-900 px-7 py-3.5 text-sm font-bold text-white transition-colors hover:bg-navy-800"
                   >
-                    Install SamTill
+                    Install Mobile / Web PWA
                   </button>
                 )}
                 <a

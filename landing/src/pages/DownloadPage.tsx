@@ -18,35 +18,75 @@ export default function DownloadPage({onNavigate}: DownloadPageProps) {
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <Reveal className="max-w-3xl">
           <p className="text-sm font-bold uppercase tracking-widest text-amber-700">
-            Install &amp; Launch
+            Desktop &amp; Mobile Install
           </p>
           <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-navy-900 sm:text-5xl">
-            Install SamTill POS on Your Counter Device
+            Windows (.exe) for Cashiers &amp; Mobile PWA for Owners
           </h1>
           <p className="mt-4 text-lg leading-relaxed text-slate-600">
-            SamTill runs both in your web browser and as an installed Progressive Web App (PWA)
-            with offline checkout support. Installing creates a dedicated till shortcut that launches
-            straight into the POS workspace.
+            Install the Windows desktop app (<span className="font-mono text-base">.exe</span>) on
+            your cashier counter PC for built-in USB/LAN thermal printing and cash drawer control,
+            or install the Progressive Web App (PWA) on phones and tablets for Owners and
+            Super-Admins.
           </p>
         </Reveal>
 
+        <Reveal delayMs={60}>
+          <div className="mt-10 rounded-2xl border border-amber-200 bg-white p-6 shadow-sm sm:p-8">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <span className="inline-flex items-center rounded-full bg-amber-100 px-3 py-1 text-xs font-bold uppercase tracking-wide text-amber-800">
+                  Cashier Counter PC · Windows 10 / 11 (.exe)
+                </span>
+                <h2 className="mt-2.5 text-xl font-extrabold text-navy-900">
+                  SamTillPOS.exe — Windows Desktop Installer
+                </h2>
+                <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600">
+                  Register and sign in to download the official Windows installer. Built-in ESC/POS
+                  receipt printing, automatic cash drawer kick, and secondary customer screen work
+                  out of the box — no terminal commands required.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <a
+                  href="#/register"
+                  onClick={() => go('/register')}
+                  className="inline-flex shrink-0 items-center justify-center rounded-full bg-amber-700 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-amber-800"
+                >
+                  Register to Download .exe
+                </a>
+                <a
+                  href="#/account"
+                  onClick={() => go('/account')}
+                  className="inline-flex shrink-0 items-center justify-center rounded-full border-2 border-navy-900 px-5 py-3 text-sm font-bold text-navy-900 transition-colors hover:border-amber-700 hover:text-amber-700"
+                >
+                  My Account Download →
+                </a>
+              </div>
+            </div>
+          </div>
+        </Reveal>
+
         <Reveal delayMs={80}>
-          <div className="mt-10 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+          <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
             <div className="flex flex-col gap-4 border-b border-slate-100 pb-6 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h2 className="text-xl font-extrabold text-navy-900">
-                  Installation Status for This Device
+                <span className="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-xs font-bold uppercase tracking-wide text-slate-700">
+                  Shop Owners &amp; Super-Admins · Mobile &amp; Web PWA
+                </span>
+                <h2 className="mt-2.5 text-xl font-extrabold text-navy-900">
+                  Install PWA on Phone, Tablet, or Laptop
                 </h2>
                 <p className="mt-1 text-sm text-slate-600">
-                  Your installed app and normal browser share the exact same business account,
-                  inventory, and sales records.
+                  Update products, monitor live sales, and manage accounts from your mobile device.
+                  Both the Windows desktop app and Mobile PWA sync to the exact same store data.
                 </p>
               </div>
               <a
                 href="/app/login"
                 className="inline-flex shrink-0 items-center justify-center rounded-full bg-navy-900 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-navy-800"
               >
-                Open POS Login
+                Open POS / Owner Login
               </a>
             </div>
 

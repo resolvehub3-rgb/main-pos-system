@@ -57,7 +57,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ sale, tenant, onClos
     setPrinting(true);
     setPrintError(null);
     try {
-      const outcome = await printSaleReceipt(sale, tenant);
+      const outcome = await printSaleReceipt(sale, tenant, { allowDrawerKick: autoPrint });
       if (outcome.path === 'browser') {
         window.print();
         return true;

@@ -1,0 +1,6 @@
+{
+  "appUrl": "",
+  "defaultEntryPath": "/app/login",
+  "networkPrinterHost": "",
+  "networkPrinterPort": 9100
+}

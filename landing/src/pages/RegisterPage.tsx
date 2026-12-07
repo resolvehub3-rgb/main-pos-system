@@ -6,11 +6,12 @@ import TextField from '../components/account/TextField';
 import {COMMERCE} from '../config/commerce';
 import {accountAvailability} from '../lib/availability';
 import {registerAccount, type RegisterOutcome} from '../lib/authFlow';
-import {getCommerceAuth, readCommerceEnv} from '../lib/commerceClient';
+import {getCommerceAuth} from '../lib/commerceClient';
 import {nextRouteAfterSignIn} from '../lib/hashRoute';
 import {loginHref, navigateTo} from '../lib/navigation';
 import {createAuthProvider} from '../lib/supabaseAdapter';
 import {useAccountSession} from '../lib/useAccountSession';
+import {useCommerceConfig} from '../lib/useCommerceConfig';
 import {useHashRoute} from '../lib/useHashRoute';
 import {
   hasErrors,
@@ -22,7 +23,8 @@ import {
 const EMPTY: RegistrationInput = {email: '', password: '', fullName: '', phone: ''};
 
 export default function RegisterPage() {
-  const availability = accountAvailability(COMMERCE, readCommerceEnv());
+  const {ready: configReady, env: commerceEnv} = useCommerceConfig();
+  const availability = accountAvailability(COMMERCE, commerceEnv);
   const route = useHashRoute();
   const {loading, account} = useAccountSession();
   const [values, setValues] = useState<RegistrationInput>(EMPTY);
@@ -38,6 +40,14 @@ export default function RegisterPage() {
       navigateTo(nextRoute);
     }
   }, [loading, account, nextRoute]);
+
+  if (!configReady) {
+    return (
+      <AccountShell title="Create your SamTill account" subtitle="Customer registration">
+        <p className="text-sm text-navy-700">Loading account service…</p>
+      </AccountShell>
+    );
+  }
 
   if (!availability.available) {
     return (

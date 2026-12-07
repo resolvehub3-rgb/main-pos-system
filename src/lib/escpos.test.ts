@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCashDrawerKickBytes,
   buildReceiptBytes,
   bytesToBase64,
   COLUMNS,
@@ -345,4 +346,20 @@ test('receipt is deterministic for identical input', () => {
   const a = buildReceiptBytes(makeSale(), tenant, 80);
   const b = buildReceiptBytes(makeSale(), tenant, 80);
   assert.deepEqual(Array.from(a), Array.from(b));
+});
+
+test('buildCashDrawerKickBytes emits ESC @ + ESC p pulse for Pin 2 and Pin 5', () => {
+  assert.deepEqual(Array.from(buildCashDrawerKickBytes(0)), [0x1b, 0x40, 0x1b, 0x70, 0x00, 0x19, 0xfa]);
+  assert.deepEqual(Array.from(buildCashDrawerKickBytes(1)), [0x1b, 0x40, 0x1b, 0x70, 0x01, 0x19, 0xfa]);
+});
+
+test('buildReceiptBytes appends cash drawer kick after cut only when enabled', () => {
+  const withoutKick = buildReceiptBytes(makeSale(), tenant, 80);
+  const withKick = buildReceiptBytes(makeSale(), tenant, 80, { openCashDrawer: true, drawerPin: 0 });
+  assert.equal(withKick.length, withoutKick.length + 5);
+  assert.deepEqual(Array.from(withKick.slice(0, withoutKick.length)), Array.from(withoutKick));
+  assert.deepEqual(Array.from(withKick.slice(-5)), [0x1b, 0x70, 0x00, 0x19, 0xfa]);
+
+  const pin5 = buildReceiptBytes(makeSale(), tenant, 80, { openCashDrawer: true, drawerPin: 1 });
+  assert.deepEqual(Array.from(pin5.slice(-5)), [0x1b, 0x70, 0x01, 0x19, 0xfa]);
 });

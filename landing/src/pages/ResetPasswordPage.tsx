@@ -6,11 +6,12 @@ import TextField from '../components/account/TextField';
 import {COMMERCE} from '../config/commerce';
 import {accountAvailability} from '../lib/availability';
 import {setNewPassword, verifyEmailAddress} from '../lib/authFlow';
-import {getCommerceAuth, readCommerceEnv} from '../lib/commerceClient';
+import {getCommerceAuth} from '../lib/commerceClient';
 import {verificationParams, type ParsedRoute} from '../lib/hashRoute';
 import {navigateTo} from '../lib/navigation';
 import {createAuthProvider} from '../lib/supabaseAdapter';
 import {useAccountSession} from '../lib/useAccountSession';
+import {useCommerceConfig} from '../lib/useCommerceConfig';
 import {validateNewPassword} from '../lib/validation';
 
 /**
@@ -30,7 +31,8 @@ type Phase =
   | {status: 'failed'; message: string};
 
 export default function ResetPasswordPage({route}: {route: ParsedRoute}) {
-  const availability = accountAvailability(COMMERCE, readCommerceEnv());
+  const {ready: configReady, env: commerceEnv} = useCommerceConfig();
+  const availability = accountAvailability(COMMERCE, commerceEnv);
   const {loading, account, session} = useAccountSession();
   const [phase, setPhase] = useState<Phase>({status: 'preparing'});
   const [password, setPassword] = useState('');
@@ -43,7 +45,7 @@ export default function ResetPasswordPage({route}: {route: ParsedRoute}) {
   const pending = verificationParams(route.params);
 
   useEffect(() => {
-    if (!availability.available) return;
+    if (!configReady || !availability.available) return;
 
     // A recovery link in the URL always wins. Without this, arriving at
     // #/reset-password while a DIFFERENT account is signed in would skip the
@@ -95,7 +97,15 @@ export default function ResetPasswordPage({route}: {route: ParsedRoute}) {
       status: 'needs_link',
       message: 'Open the password reset link from your email to choose a new password.',
     });
-  }, [availability.available, account, loading, pending, paramsKey]);
+  }, [configReady, availability.available, account, loading, pending, paramsKey]);
+
+  if (!configReady) {
+    return (
+      <AccountShell title="Choose a new password" subtitle="Customer accounts">
+        <p className="text-sm text-navy-700">Loading account service…</p>
+      </AccountShell>
+    );
+  }
 
   if (!availability.available) {
     return (

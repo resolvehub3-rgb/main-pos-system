@@ -115,12 +115,45 @@ export function InstallInstructionsModal({
           </button>
         </div>
 
-        <p className="mt-3 text-sm leading-relaxed text-slate-600">
-          Your browser did not present an automatic install prompt on this marketing page. Open the
-          POS app scope or follow the steps for your browser below:
+        <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                Windows Counter PC (.exe)
+              </p>
+              <p className="mt-0.5 text-sm font-extrabold text-navy-950">
+                SamTillPOS.exe Desktop Installer
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-700">
+                Built-in USB/LAN receipt printer, cash drawer kick &amp; dual display — no print
+                bridge needed.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <a
+                href="#/register"
+                onClick={onClose}
+                className="inline-flex items-center justify-center rounded-full bg-amber-700 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-amber-800"
+              >
+                Register &amp; Download .exe
+              </a>
+              <a
+                href="#/account"
+                onClick={onClose}
+                className="inline-flex items-center justify-center rounded-full border border-navy-900 px-4 py-2 text-xs font-bold text-navy-900 transition-colors hover:border-amber-700 hover:text-amber-700"
+              >
+                Get SamTillPOS.exe →
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <p className="mt-4 text-sm leading-relaxed text-slate-600">
+          For Shop Owners &amp; Super-Admins on mobile or laptops, install the PWA by opening the
+          POS app scope or following your browser steps below:
         </p>
 
-        <div className="mt-5 flex flex-wrap gap-2">
+        <div className="mt-4 flex flex-wrap gap-2">
           {INSTALL_PLATFORMS.map((platform) => (
             <button
               key={platform.id}
@@ -151,9 +184,9 @@ export function InstallInstructionsModal({
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
           <a
             href="/app/login?install=1"
-            className="inline-flex items-center justify-center rounded-full bg-amber-700 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-amber-800"
+            className="inline-flex items-center justify-center rounded-full bg-navy-900 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-navy-800"
           >
-            Open SamTill App to Install →
+            Open SamTill PWA to Install →
           </a>
           <a
             href="/download"

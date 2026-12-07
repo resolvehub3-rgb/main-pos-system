@@ -20,6 +20,7 @@
 import {useCallback, useEffect, useState} from 'react';
 import type {Session} from '@supabase/supabase-js';
 import {getCommerceAuth} from './commerceClient';
+import {useCommerceConfig} from './useCommerceConfig';
 
 export interface AccountIdentity {
   accessToken: string;
@@ -36,10 +37,16 @@ export interface AccountSessionState {
 }
 
 export function useAccountSession(): AccountSessionState {
+  const {ready: configReady, configKey} = useCommerceConfig();
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!configReady) {
+      setLoading(true);
+      return;
+    }
+
     const client = getCommerceAuth();
     if (!client) {
       setSession(null);
@@ -48,6 +55,7 @@ export function useAccountSession(): AccountSessionState {
     }
 
     let active = true;
+    setLoading(true);
     client.auth
       .getSession()
       .then(async ({data}) => {
@@ -89,7 +97,7 @@ export function useAccountSession(): AccountSessionState {
       active = false;
       subscription.data.subscription.unsubscribe();
     };
-  }, []);
+  }, [configReady, configKey]);
 
   const signOut = useCallback(async () => {
     const client = getCommerceAuth();

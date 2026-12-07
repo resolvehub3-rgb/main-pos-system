@@ -1,7 +1,7 @@
 /**
  * Orchestration: claim (dedupe) -> reduce (pure) -> apply (DB patches).
  *
- * Used by BOTH /api/webhooks/paystack and /api/verify so the two paths can
+ * Used by BOTH /api/webhooks/moolre and /api/verify so the two paths can
  * never disagree about how an event changes local state.
  *
  * Sequence per event:
@@ -31,7 +31,7 @@ import type {CommerceConfig} from './env.ts';
 import {writeAudit} from './audit.ts';
 import {
   extractEventKeys,
-  reducePaystackEvent,
+  reduceMoolreEvent,
   type EventKeys,
   type ProviderEvent,
   type ReduceContext,
@@ -51,7 +51,7 @@ const IN_FLIGHT_GRACE_MS = 5 * 60 * 1000;
 
 export interface ApplyInput {
   dedupeKey: string;
-  source: 'paystack_webhook' | 'transaction_verify';
+  source: 'moolre_webhook' | 'transaction_verify';
   event: ProviderEvent;
   /** JSON-serialisable payload stored for audit/forensics. */
   payload: unknown;
@@ -182,14 +182,33 @@ async function applyPatches(
   context: ReduceContext,
   reduction: Reduction,
 ): Promise<ApplyOutcome> {
-  // Guard 2 of the idempotency model: only a pending order can flip to paid.
+  // Guard 2 of the idempotency model: only a pending order can flip to paid/failed.
   if (reduction.orderAction === 'update' && reduction.orderPatch !== null && context.order !== null) {
-    const updated = await updateRows(
-      config,
-      commerceTable(config, 'orders'),
-      `reference=eq.${escapeEq(context.order.reference)}&status=eq.pending`,
-      reduction.orderPatch,
-    );
+    let updated: unknown[];
+    try {
+      updated = await updateRows(
+        config,
+        commerceTable(config, 'orders'),
+        `reference=eq.${escapeEq(context.order.reference)}&status=eq.pending`,
+        reduction.orderPatch,
+      );
+    } catch (cause) {
+      if (
+        cause instanceof BackendError &&
+        cause.status === 400 &&
+        'moolre_transaction_id' in reduction.orderPatch
+      ) {
+        const {moolre_transaction_id: _omitted, ...corePatch} = reduction.orderPatch;
+        updated = await updateRows(
+          config,
+          commerceTable(config, 'orders'),
+          `reference=eq.${escapeEq(context.order.reference)}&status=eq.pending`,
+          corePatch,
+        );
+      } else {
+        throw cause;
+      }
+    }
     if (updated.length === 0) {
       return {applied: false};
     }
@@ -263,7 +282,7 @@ export async function applyProviderEvent(
   try {
     const keys = extractEventKeys(input.event);
     const context = await loadContext(keys);
-    const reduction = reducePaystackEvent(context);
+    const reduction = reduceMoolreEvent(context);
 
     if (reduction.outcome === 'duplicate' || reduction.outcome === 'ignored') {
       await markEventProcessed(config, input.dedupeKey);

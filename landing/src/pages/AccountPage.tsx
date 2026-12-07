@@ -17,11 +17,17 @@ import {
   subscribeToApproval,
   type ApprovalStatus,
 } from '../lib/accountStatus';
-import {getCommerceAuth, readCommerceEnv} from '../lib/commerceClient';
-import {fetchMyAccess, type AccessResult} from '../lib/checkoutClient';
+import {getCommerceAuth} from '../lib/commerceClient';
+import {
+  fetchMyAccess,
+  requestInstallerDownload,
+  type AccessResult,
+  type DownloadResult,
+} from '../lib/checkoutClient';
 import {navigateTo} from '../lib/navigation';
 import {createAuthProvider} from '../lib/supabaseAdapter';
 import {useAccountSession} from '../lib/useAccountSession';
+import {useCommerceConfig} from '../lib/useCommerceConfig';
 
 /**
  * Signed-in customer account screen: identity, email-verification status,
@@ -39,14 +45,15 @@ function planLabel(planCode: string | null): string {
 }
 
 export default function AccountPage() {
-  const availability = accountAvailability(COMMERCE, readCommerceEnv());
-  const checkout = checkoutAvailability(COMMERCE, readCommerceEnv());
+  const {ready: configReady, env: commerceEnv} = useCommerceConfig();
+  const availability = accountAvailability(COMMERCE, commerceEnv);
+  const checkout = checkoutAvailability(COMMERCE, commerceEnv);
   const {loading, account, session, signOut} = useAccountSession();
   const [banner, setBanner] = useState<{tone: BannerTone; message: string} | null>(null);
   const [resending, setResending] = useState(false);
   const [access, setAccess] = useState<AccessResult | null>(null);
 
-  const client = getCommerceAuth();
+  const client = configReady ? getCommerceAuth() : null;
   const userId = account?.userId ?? '';
   // null = still loading; drives the waiting / approved / rejected screens.
   const [approval, setApproval] = useState<ApprovalStatus | null>(null);
@@ -54,9 +61,11 @@ export default function AccountPage() {
   const [setupState, setSetupState] = useState<'idle' | 'submitting' | 'done' | 'error'>('idle');
   const [setupNote, setSetupNote] = useState('');
   const [hasOpenRequest, setHasOpenRequest] = useState<boolean | null>(null);
+  const [downloadingExe, setDownloadingExe] = useState(false);
+  const [downloadState, setDownloadState] = useState<DownloadResult | null>(null);
 
   const accessToken = account?.accessToken ?? '';
-  const apiBase = readCommerceEnv().apiBase;
+  const apiBase = commerceEnv.apiBase;
 
   // Load the customer's approval status, then watch it live so the dashboard
   // unlocks (or a rejection appears) the instant an admin decides — no reload.
@@ -101,6 +110,14 @@ export default function AccountPage() {
       active = false;
     };
   }, [accessToken, apiBase]);
+
+  if (!configReady) {
+    return (
+      <AccountShell title="My account" subtitle="Customer accounts">
+        <p className="text-sm text-navy-700">Loading account service…</p>
+      </AccountShell>
+    );
+  }
 
   if (!availability.available) {
     return (
@@ -171,6 +188,25 @@ export default function AccountPage() {
     } else {
       setSetupState('error');
       setBanner({tone: 'error', message: result.message});
+    }
+  }
+
+  async function handleDownloadWindowsExe() {
+    if (!accessToken || downloadingExe) return;
+    setDownloadingExe(true);
+    setDownloadState(null);
+    const result = await requestInstallerDownload({apiBase, accessToken});
+    setDownloadingExe(false);
+    setDownloadState(result);
+
+    if (result.ok && typeof document !== 'undefined') {
+      const link = document.createElement('a');
+      link.href = result.downloadUrl;
+      link.download = result.fileName;
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
     }
   }
 
@@ -443,17 +479,98 @@ export default function AccountPage() {
         </div>
       )}
 
-      <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-5">
-        <h2 className="text-sm font-bold text-navy-900">Launch SamTill POS</h2>
-        <p className="mt-1 text-sm text-navy-700">
-          Open the isolated POS workspace directly or install SamTill as an app on your till device.
+      <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50/60 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-navy-900">
+            SamTillPOS.exe — Windows Desktop Installer
+          </h2>
+          <span className="inline-flex items-center rounded-full bg-navy-900 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
+            Cashier Counter PC
+          </span>
+        </div>
+        <p className="mt-1.5 text-sm leading-relaxed text-navy-700">
+          Install this on your Windows counter computer. USB/LAN thermal receipt printing, RJ11
+          cash drawer kick, and dual customer display are built right in — no{' '}
+          <span className="font-mono text-xs">print-bridge</span> command or Node.js setup needed.
         </p>
-        <a
-          href={SITE.webAppUrl}
-          className="mt-3 inline-flex rounded-full bg-amber-700 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-amber-800"
-        >
-          Open SamTill POS →
-        </a>
+
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void handleDownloadWindowsExe()}
+            disabled={downloadingExe || !emailConfirmed}
+            className="inline-flex items-center justify-center rounded-full bg-amber-700 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-amber-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
+          >
+            {downloadingExe ? 'Preparing download…' : 'Download SamTillPOS.exe'}
+          </button>
+          {!emailConfirmed && (
+            <span className="text-xs font-medium text-amber-800">
+              Confirm your email address above to unlock the installer download.
+            </span>
+          )}
+        </div>
+
+        {downloadState && (
+          <div
+            role="status"
+            className={`mt-4 rounded-lg border px-4 py-3 text-xs leading-relaxed ${
+              downloadState.ok
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                : 'border-amber-300 bg-white text-amber-900'
+            }`}
+          >
+            {downloadState.ok ? (
+              <div className="space-y-1.5">
+                <p className="font-bold">
+                  Download ready: {downloadState.fileName} (v{downloadState.version})
+                </p>
+                <p>
+                  If your download did not start automatically,{' '}
+                  <a
+                    href={downloadState.downloadUrl}
+                    download={downloadState.fileName}
+                    rel="noopener noreferrer"
+                    className="font-bold underline"
+                  >
+                    click here to save SamTill-POS-Setup.exe
+                  </a>
+                  .
+                </p>
+              </div>
+            ) : (
+              <p className="font-medium">{downloadState.message}</p>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-navy-900">
+            Mobile &amp; Web App (PWA) — Owners &amp; Super-Admins
+          </h2>
+          <span className="inline-flex items-center rounded-full bg-slate-200 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-slate-800">
+            Phone / Tablet / Browser
+          </span>
+        </div>
+        <p className="mt-1.5 text-sm text-navy-700">
+          Shop Owners and Super-Admins can launch or install the PWA directly on Android, iPhone, or
+          any laptop to update products, manage staff, and monitor live sales from anywhere.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-3">
+          <a
+            href={SITE.webAppUrl}
+            className="inline-flex rounded-full bg-navy-900 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-navy-800"
+          >
+            Open Owner / Admin PWA →
+          </a>
+          <a
+            href="#/download"
+            className="inline-flex rounded-full border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-navy-800 transition-colors hover:border-navy-400"
+          >
+            Mobile Install Guide
+          </a>
+        </div>
       </div>
 
       <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-5">

@@ -37,6 +37,7 @@ import {
   configFromEnv,
   describeConfig,
   listPrinters,
+  openCashDrawer,
   primePrinterCache,
   printJob,
   printTestPage,
@@ -209,6 +210,43 @@ function admitJob(): boolean {
   return true;
 }
 
+/** Accept token via header or `?token=` query param (needed by browser EventSource). */
+function requireTokenOrQuery(req: Request, res: Response, next: NextFunction): void {
+  const headerToken = req.get('x-bridge-token');
+  const queryToken = typeof req.query.token === 'string' ? req.query.token : undefined;
+  const token = headerToken || queryToken;
+  if (!token || token !== BRIDGE_TOKEN) {
+    res.status(403).json({ ok: false, error: 'Missing or invalid bridge token.' });
+    return;
+  }
+  next();
+}
+
+/** Connected browser tabs subscribed to real-time bridge hardware events. */
+const sseClients = new Set<Response>();
+
+function broadcastBridgeEvent(event: string, data: Record<string, unknown>): void {
+  if (sseClients.size === 0) return;
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(payload);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+
+setInterval(() => {
+  for (const client of sseClients) {
+    try {
+      client.write(': heartbeat\n\n');
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}, 15_000).unref();
+
 app.use(originGate);
 app.use(express.json({ limit: `${MAX_JOB_BYTES}b` }));
 
@@ -247,6 +285,35 @@ app.get('/bridge/info', (_req, res) => {
  */
 app.get('/health', requireToken, (_req, res) => {
   res.json({ ok: true, ...describeConfig(config) });
+});
+
+/**
+ * Real-time SSE hardware event stream (`ready`, `print`, `drawer`).
+ * Allows open POS tills and the Owner dashboard to react instantly when jobs
+ * print, the drawer pops, or the bridge goes offline.
+ */
+app.get('/events', requireTokenOrQuery, (req, res) => {
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const summary = describeConfig(config);
+  res.write(
+    `event: ready\ndata: ${JSON.stringify({
+      ok: true,
+      transport: summary.transport,
+      printer: summary.printer,
+      networkTarget: summary.networkTarget,
+      at: new Date().toISOString(),
+    })}\n\n`,
+  );
+
+  sseClients.add(res);
+  req.on('close', () => {
+    sseClients.delete(res);
+  });
 });
 
 /**
@@ -309,7 +376,37 @@ app.post('/print', requireToken, async (req, res) => {
       },
       config,
     );
+    broadcastBridgeEvent('print', { label, ...result, at: new Date().toISOString() });
     res.json({ ok: true, label, ...result });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/drawer/open', requireToken, async (req, res) => {
+  if (!admitJob()) {
+    res.status(429).json({ ok: false, error: 'Too many hardware requests — slow down.' });
+    return;
+  }
+
+  const { printer, pin } = (req.body ?? {}) as {
+    printer?: string;
+    pin?: number;
+  };
+  const drawerPin: 0 | 1 = pin === 1 ? 1 : 0;
+
+  try {
+    const result = await openCashDrawer(config, {
+      printer: typeof printer === 'string' && printer.trim() ? printer.trim() : undefined,
+      pin: drawerPin,
+    });
+    broadcastBridgeEvent('drawer', {
+      action: 'drawer_open',
+      pin: drawerPin,
+      ...result,
+      at: new Date().toISOString(),
+    });
+    res.json({ ok: true, action: 'drawer_open', pin: drawerPin, ...result });
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
   }
@@ -318,6 +415,7 @@ app.post('/print', requireToken, async (req, res) => {
 app.post('/test', requireToken, async (_req, res) => {
   try {
     const result = await printTestPage(config);
+    broadcastBridgeEvent('print', { label: 'TEST', ...result, at: new Date().toISOString() });
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });

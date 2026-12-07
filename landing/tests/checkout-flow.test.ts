@@ -19,7 +19,7 @@
  *    bearer token and no price fields,
  *  - GET /api/subscription parses the licence state shown on the account page,
  *  - the checkout availability gate needs payments + accounts + configuration,
- *  - routing: `#/checkout` is an account route, Paystack's return query
+ *  - routing: `#/checkout` is an account route, Moolre's return query
  *    survives parsing, and `next=checkout` is an allowed destination,
  *  - approved commercial copy: one-time tiers, no draft/"to be confirmed"
  *    text left in the source the site renders.
@@ -148,19 +148,19 @@ test('plans: the request URL joins the API base without double slashes', async (
 test('checkout: a valid answer returns the hosted URL and the server plan', () => {
   const result = classifyCheckoutResponse(200, {
     reference: 'st_abcdef0123456789',
-    authorizationUrl: 'https://checkout.paystack.com/abc',
+    authorizationUrl: 'https://pos.moolre.com/abc',
     plan: PLAN_ROW,
   });
   assert(result.ok, 'checkout starts');
   if (result.ok) {
     assertEqual(result.reference, 'st_abcdef0123456789');
-    assertEqual(result.authorizationUrl, 'https://checkout.paystack.com/abc');
+    assertEqual(result.authorizationUrl, 'https://pos.moolre.com/abc');
     assertEqual(result.plan.amountMinor, 49900, 'price came from the server');
   }
 });
 
 test('checkout: a 200 without a reference or plan never redirects anywhere', () => {
-  const noPlan = classifyCheckoutResponse(200, {reference: 'st_x', authorizationUrl: 'https://checkout.paystack.com/a'});
+  const noPlan = classifyCheckoutResponse(200, {reference: 'st_x', authorizationUrl: 'https://pos.moolre.com/a'});
   assert(!noPlan.ok && noPlan.kind === 'invalid_response', 'missing plan rejected');
 
   const noUrl = classifyCheckoutResponse(200, {reference: 'st_x', plan: PLAN_ROW});
@@ -209,8 +209,8 @@ test('checkout: session failures ask for sign-in, rate limits say how long', () 
 });
 
 test('checkout: a provider outage is retryable, the generic fallback too', () => {
-  const provider = classifyCheckoutResponse(502, {error: 'paystack_unavailable', message: 'The payment provider is unavailable.'});
-  assert(!provider.ok && provider.kind === 'paystack_unavailable' && provider.retryable);
+  const provider = classifyCheckoutResponse(502, {error: 'moolre_unavailable', message: 'The payment provider is unavailable.'});
+  assert(!provider.ok && provider.kind === 'moolre_unavailable' && provider.retryable);
 
   const generic = classifyCheckoutResponse(502, {error: 'checkout_failed'});
   assert(!generic.ok && generic.kind === 'backend_unavailable' && generic.retryable);
@@ -231,7 +231,7 @@ test('checkout: the request carries a plan code and NO price field', async () =>
       };
       return jsonResponse(200, {
         reference: 'st_abcdef0123456789',
-        authorizationUrl: 'https://checkout.paystack.com/abc',
+        authorizationUrl: 'https://pos.moolre.com/abc',
         plan: PLAN_ROW,
       });
     },
@@ -492,7 +492,7 @@ test('routing: checkout is an account route with an allowed sign-in destination'
   assertEqual(nextRouteAfterSignIn(new URLSearchParams('next=nonsense')), '/account', 'unknown next is ignored');
 });
 
-test('routing: Paystack return parameters survive query parsing', () => {
+test('routing: Moolre return parameters survive query parsing', () => {
   const route = parseRoute('', '?checkout=return&reference=st_abcdef0123456789');
   assertEqual(route.path, '/');
   assertEqual(route.params.get('checkout'), 'return');
@@ -519,7 +519,7 @@ test('display: minor units format as GHS without stray decimals', () => {
 test('display: every checkout failure kind has a customer-readable message', () => {
   const kinds = [
     'checkout_disabled',
-    'paystack_unavailable',
+    'moolre_unavailable',
     'rate_limited',
     'network',
     'backend_unavailable',

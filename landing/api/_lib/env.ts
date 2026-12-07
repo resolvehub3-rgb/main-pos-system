@@ -4,8 +4,8 @@
  * SAFETY RULES ENFORCED HERE
  * 1. Secret values are read from server process environment ONLY. Secrets
  *    never use the `VITE_` prefix and are never returned to browsers.
- * 2. The Paystack secret key must be a TEST key (`sk_test_...`) unless the
- *    operator explicitly sets ALLOW_LIVE_PAYMENTS=true.
+ * 2. Moolre defaults to SANDBOX mode (`https://sandbox.moolre.com`) unless
+ *    the operator explicitly sets ALLOW_LIVE_PAYMENTS=true.
  * 3. Missing or invalid configuration makes endpoints fail closed with HTTP 503.
  * 4. Supports both a unified Supabase project (`SUPABASE_URL` / `VITE_SUPABASE_URL`
  *    + `SUPABASE_SERVICE_ROLE_KEY` using `commerce_*` tables) and a separate
@@ -35,6 +35,9 @@ export function readFlag(name: string, defaultValue = false): boolean {
 
 export type DownloadAccessMode = 'entitlement' | 'verified_account';
 
+export const MOOLRE_SANDBOX_URL = 'https://sandbox.moolre.com';
+export const MOOLRE_LIVE_URL = 'https://api.moolre.com';
+
 export interface CommerceConfig {
   supabaseUrl: string;
   supabaseServiceRoleKey: string;
@@ -42,12 +45,17 @@ export interface CommerceConfig {
   authJwtSecret?: string;
   /** Table prefix: `'commerce_'` on unified POS DB, `''` on standalone commerce DB. */
   tablePrefix: string;
-  paystackSecretKey: string;
-  paystackWebhookSecret: string;
-  paystackPublicKey?: string;
-  paystackMode: 'test' | 'live';
+  moolreApiUser: string;
+  moolreApiKey: string;
+  moolreAccountNumber: string;
+  moolreWebhookSecret?: string;
+  moolreApiUrl: string;
+  moolreMode: 'sandbox' | 'live';
   appBaseUrl: string;
   installerBucket: string;
+  installerObjectPath?: string;
+  installerDownloadUrl?: string;
+  installerVersion?: string;
   downloadLinkTtlSeconds: number;
   checkoutEnabled: boolean;
   publishPrices: boolean;
@@ -60,6 +68,7 @@ export type ConfigResult =
   | {ok: false; missing: string[]; invalid: string[]};
 
 const BUCKET_RE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+const ACCOUNT_NUMBER_RE = /^[A-Za-z0-9_-]{3,40}$/;
 const DEFAULT_DOWNLOAD_TTL = 300;
 
 function normalizeBaseUrl(value: string): string | null {
@@ -131,85 +140,41 @@ function resolveSupabaseBase(): {
   return {missing, invalid, supabaseUrl, serviceRoleKey, authJwtSecret, tablePrefix};
 }
 
-/**
- * Configuration loader for endpoints that only need Supabase (`/api/plans`,
- * `/api/subscription`, `/api/contact`) and do not initiate Paystack charges.
- */
-export function getDatabaseConfig(request?: Request): ConfigResult {
-  const base = resolveSupabaseBase();
-  const appBaseUrlRaw = readEnv('APP_BASE_URL') ?? (request ? new URL(request.url).origin : undefined);
-  let appBaseUrl = 'http://localhost:3000';
-  if (appBaseUrlRaw) {
-    const normalized = normalizeBaseUrl(appBaseUrlRaw);
-    if (normalized) appBaseUrl = normalized;
-  }
-
-  if (base.missing.length > 0 || base.invalid.length > 0) {
-    return {ok: false, missing: base.missing, invalid: base.invalid};
-  }
-
-  return {
-    ok: true,
-    config: {
-      supabaseUrl: base.supabaseUrl as string,
-      supabaseServiceRoleKey: base.serviceRoleKey as string,
-      authJwtSecret: base.authJwtSecret,
-      tablePrefix: base.tablePrefix,
-      paystackSecretKey: readEnv('PAYSTACK_SECRET_KEY') ?? '',
-      paystackWebhookSecret: readEnv('PAYSTACK_WEBHOOK_SECRET') ?? readEnv('PAYSTACK_SECRET_KEY') ?? '',
-      paystackPublicKey: readEnv('PAYSTACK_PUBLIC_KEY'),
-      paystackMode: 'test',
-      appBaseUrl,
-      installerBucket: readEnv('INSTALLER_BUCKET') ?? 'installers',
-      downloadLinkTtlSeconds: DEFAULT_DOWNLOAD_TTL,
-      checkoutEnabled: readFlag('CHECKOUT_ENABLED', true),
-      publishPrices: readFlag('PUBLISH_PRICES', true),
-      downloadAccessMode: 'entitlement',
-      auditHashSalt: readEnv('AUDIT_HASH_SALT'),
-    },
-  };
-}
-
-/**
- * Full configuration loader for Paystack payment & verification endpoints.
- */
-export function getCommerceConfig(request?: Request): ConfigResult {
-  const base = resolveSupabaseBase();
-  const missing = [...base.missing];
-  const invalid = [...base.invalid];
-
-  const paystackSecretKey = readEnv('PAYSTACK_SECRET_KEY');
-  if (!paystackSecretKey) missing.push('PAYSTACK_SECRET_KEY');
-
-  const appBaseUrlRaw =
-    readEnv('APP_BASE_URL') ?? (request ? new URL(request.url).origin : undefined);
-  if (!appBaseUrlRaw) missing.push('APP_BASE_URL');
-
-  let paystackMode: 'test' | 'live' = 'test';
-  if (paystackSecretKey !== undefined) {
-    if (!paystackSecretKey.startsWith('sk_')) {
-      invalid.push('PAYSTACK_SECRET_KEY');
-    } else if (!paystackSecretKey.startsWith('sk_test_')) {
-      if (readFlag('ALLOW_LIVE_PAYMENTS', false)) {
-        paystackMode = 'live';
-      } else {
-        invalid.push('PAYSTACK_SECRET_KEY(not_test_mode)');
-      }
-    }
-  }
-
-  let appBaseUrl: string | null = null;
-  if (appBaseUrlRaw !== undefined) {
-    appBaseUrl = normalizeBaseUrl(appBaseUrlRaw);
-    if (appBaseUrl === null) invalid.push('APP_BASE_URL');
-  }
+function resolveDownloadSettings(): {
+  invalid: string[];
+  installerBucket: string;
+  installerObjectPath: string;
+  installerDownloadUrl?: string;
+  installerVersion: string;
+  downloadLinkTtlSeconds: number;
+  downloadAccessMode: DownloadAccessMode;
+} {
+  const invalid: string[] = [];
 
   const installerBucket = readEnv('INSTALLER_BUCKET') ?? 'installers';
   if (!BUCKET_RE.test(installerBucket)) {
     invalid.push('INSTALLER_BUCKET');
   }
 
-  let downloadAccessMode: DownloadAccessMode = 'entitlement';
+  const installerObjectPath = readEnv('INSTALLER_OBJECT_PATH') ?? 'windows/SamTill-POS-Setup.exe';
+  if (installerObjectPath.startsWith('/') || installerObjectPath.includes('..') || installerObjectPath.trim() === '') {
+    invalid.push('INSTALLER_OBJECT_PATH');
+  }
+
+  const rawDownloadUrl = readEnv('INSTALLER_DOWNLOAD_URL');
+  let installerDownloadUrl: string | undefined;
+  if (rawDownloadUrl !== undefined) {
+    const normalized = normalizeBaseUrl(rawDownloadUrl);
+    if (normalized === null) {
+      invalid.push('INSTALLER_DOWNLOAD_URL');
+    } else {
+      installerDownloadUrl = normalized;
+    }
+  }
+
+  const installerVersion = readEnv('INSTALLER_VERSION') ?? '1.0.0';
+
+  let downloadAccessMode: DownloadAccessMode = 'verified_account';
   const downloadModeRaw = readEnv('DOWNLOAD_ACCESS_MODE');
   if (downloadModeRaw !== undefined) {
     const normalized = downloadModeRaw.toLowerCase();
@@ -231,6 +196,119 @@ export function getCommerceConfig(request?: Request): ConfigResult {
     }
   }
 
+  return {
+    invalid,
+    installerBucket,
+    installerObjectPath,
+    installerDownloadUrl,
+    installerVersion,
+    downloadLinkTtlSeconds,
+    downloadAccessMode,
+  };
+}
+
+/**
+ * Configuration loader for endpoints that only need Supabase (`/api/plans`,
+ * `/api/subscription`, `/api/download`, `/api/contact`) and do not initiate Moolre charges.
+ */
+export function getDatabaseConfig(request?: Request): ConfigResult {
+  const base = resolveSupabaseBase();
+  const download = resolveDownloadSettings();
+  const appBaseUrlRaw = readEnv('APP_BASE_URL') ?? (request ? new URL(request.url).origin : undefined);
+  let appBaseUrl = 'http://localhost:3000';
+  if (appBaseUrlRaw) {
+    const normalized = normalizeBaseUrl(appBaseUrlRaw);
+    if (normalized) appBaseUrl = normalized;
+  }
+
+  const allInvalid = [...base.invalid, ...download.invalid];
+  if (base.missing.length > 0 || allInvalid.length > 0) {
+    return {ok: false, missing: base.missing, invalid: allInvalid};
+  }
+
+  const allowLive = readFlag('ALLOW_LIVE_PAYMENTS', false);
+
+  return {
+    ok: true,
+    config: {
+      supabaseUrl: base.supabaseUrl as string,
+      supabaseServiceRoleKey: base.serviceRoleKey as string,
+      authJwtSecret: base.authJwtSecret,
+      tablePrefix: base.tablePrefix,
+      moolreApiUser: readEnv('MOOLRE_API_USER') ?? '',
+      moolreApiKey:
+        readEnv('MOOLRE_API_KEY') ?? readEnv('MOOLRE_API_PUBKEY') ?? readEnv('MOOLRE_PUBLIC_KEY') ?? '',
+      moolreAccountNumber: readEnv('MOOLRE_ACCOUNT_NUMBER') ?? '',
+      moolreWebhookSecret: readEnv('MOOLRE_WEBHOOK_SECRET'),
+      moolreApiUrl: readEnv('MOOLRE_API_URL') ?? (allowLive ? MOOLRE_LIVE_URL : MOOLRE_SANDBOX_URL),
+      moolreMode: allowLive ? 'live' : 'sandbox',
+      appBaseUrl,
+      installerBucket: download.installerBucket,
+      installerObjectPath: download.installerObjectPath,
+      installerDownloadUrl: download.installerDownloadUrl,
+      installerVersion: download.installerVersion,
+      downloadLinkTtlSeconds: download.downloadLinkTtlSeconds,
+      checkoutEnabled: readFlag('CHECKOUT_ENABLED', true),
+      publishPrices: readFlag('PUBLISH_PRICES', true),
+      downloadAccessMode: download.downloadAccessMode,
+      auditHashSalt: readEnv('AUDIT_HASH_SALT'),
+    },
+  };
+}
+
+/**
+ * Full configuration loader for Moolre payment & verification endpoints.
+ */
+export function getCommerceConfig(request?: Request): ConfigResult {
+  const base = resolveSupabaseBase();
+  const missing = [...base.missing];
+  const invalid = [...base.invalid];
+
+  const moolreApiUser = readEnv('MOOLRE_API_USER');
+  if (!moolreApiUser) missing.push('MOOLRE_API_USER');
+
+  const moolreApiKey =
+    readEnv('MOOLRE_API_KEY') ?? readEnv('MOOLRE_API_PUBKEY') ?? readEnv('MOOLRE_PUBLIC_KEY');
+  if (!moolreApiKey) missing.push('MOOLRE_API_KEY');
+
+  const moolreAccountNumber = readEnv('MOOLRE_ACCOUNT_NUMBER');
+  if (!moolreAccountNumber) {
+    missing.push('MOOLRE_ACCOUNT_NUMBER');
+  } else if (!ACCOUNT_NUMBER_RE.test(moolreAccountNumber)) {
+    invalid.push('MOOLRE_ACCOUNT_NUMBER');
+  }
+
+  const allowLive = readFlag('ALLOW_LIVE_PAYMENTS', false);
+  const moolreMode: 'sandbox' | 'live' = allowLive ? 'live' : 'sandbox';
+  const moolreApiUrlRaw =
+    readEnv('MOOLRE_API_URL') ?? (allowLive ? MOOLRE_LIVE_URL : MOOLRE_SANDBOX_URL);
+  const moolreApiUrl = normalizeBaseUrl(moolreApiUrlRaw);
+  if (moolreApiUrl === null) {
+    invalid.push('MOOLRE_API_URL');
+  } else if (!allowLive) {
+    try {
+      const host = new URL(moolreApiUrl).hostname.toLowerCase();
+      if (host === 'api.moolre.com') {
+        invalid.push('MOOLRE_API_URL(not_sandbox_mode)');
+      }
+    } catch {
+      invalid.push('MOOLRE_API_URL');
+    }
+  }
+
+  const appBaseUrlRaw =
+    readEnv('APP_BASE_URL') ?? (request ? new URL(request.url).origin : undefined);
+  if (!appBaseUrlRaw) missing.push('APP_BASE_URL');
+
+  let appBaseUrl: string | null = null;
+  if (appBaseUrlRaw !== undefined) {
+    appBaseUrl = normalizeBaseUrl(appBaseUrlRaw);
+    if (appBaseUrl === null) invalid.push('APP_BASE_URL');
+  }
+
+  const download = resolveDownloadSettings();
+  invalid.push(...download.invalid);
+
   if (missing.length > 0 || invalid.length > 0) {
     return {ok: false, missing, invalid};
   }
@@ -242,16 +320,21 @@ export function getCommerceConfig(request?: Request): ConfigResult {
       supabaseServiceRoleKey: base.serviceRoleKey as string,
       authJwtSecret: base.authJwtSecret,
       tablePrefix: base.tablePrefix,
-      paystackSecretKey: paystackSecretKey as string,
-      paystackWebhookSecret: readEnv('PAYSTACK_WEBHOOK_SECRET') ?? (paystackSecretKey as string),
-      paystackPublicKey: readEnv('PAYSTACK_PUBLIC_KEY'),
-      paystackMode,
+      moolreApiUser: moolreApiUser as string,
+      moolreApiKey: moolreApiKey as string,
+      moolreAccountNumber: moolreAccountNumber as string,
+      moolreWebhookSecret: readEnv('MOOLRE_WEBHOOK_SECRET'),
+      moolreApiUrl: moolreApiUrl as string,
+      moolreMode,
       appBaseUrl: appBaseUrl as string,
-      installerBucket,
-      downloadLinkTtlSeconds,
+      installerBucket: download.installerBucket,
+      installerObjectPath: download.installerObjectPath,
+      installerDownloadUrl: download.installerDownloadUrl,
+      installerVersion: download.installerVersion,
+      downloadLinkTtlSeconds: download.downloadLinkTtlSeconds,
       checkoutEnabled: readFlag('CHECKOUT_ENABLED', true),
       publishPrices: readFlag('PUBLISH_PRICES', true),
-      downloadAccessMode,
+      downloadAccessMode: download.downloadAccessMode,
       auditHashSalt: readEnv('AUDIT_HASH_SALT'),
     },
   };

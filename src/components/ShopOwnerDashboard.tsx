@@ -60,11 +60,13 @@ import { DualScreenSetup } from './DualScreenSetup';
 import { SmsReportingSettings } from './SmsReportingSettings';
 import { assertImageFile, compressImage, readFileAsDataUrl } from '../lib/image';
 import {
-  checkBridge,
-  sendTestPage,
-  listBridgePrinters,
   bridgeUrl,
-  type BridgeStatus,
+  checkBridge,
+  isDesktopApp,
+  listBridgePrinters,
+  openCashDrawer,
+  sendTestPage,
+  useBridgeStatus,
 } from '../lib/printBridge';
 import { Product, Sale, Tenant, Customer, Expense, UserAccount, InventoryMovementType } from '../types';
 import { CategoryManager } from './CategoryManager';
@@ -240,9 +242,9 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
     }
   };
 
-  // Local print bridge (direct USB/thermal output). Owner-only — cashiers never
-  // see this panel, and it applies live to every open till.
-  const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus>({ state: 'unknown' });
+  // Local print bridge (direct USB/thermal output & cash drawer). Owner-only —
+  // cashiers never see this panel, and settings apply live to every open till.
+  const bridgeStatus = useBridgeStatus();
   const [bridgePrinters, setBridgePrinters] = useState<
     Array<{ name: string; port: string; isDefault: boolean; isUsb: boolean }>
   >([]);
@@ -251,7 +253,6 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
 
   const refreshBridge = React.useCallback(async () => {
     const status = await checkBridge();
-    setBridgeStatus(status);
     if (status.state === 'online') {
       try {
         setBridgePrinters(await listBridgePrinters());
@@ -263,10 +264,16 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
     }
   }, []);
 
-  // Probe the bridge once when the settings panel comes into view.
+  // Automatically load printer list whenever the SSE bridge connection comes online.
   useEffect(() => {
-    void refreshBridge();
-  }, [refreshBridge]);
+    if (bridgeStatus.state === 'online') {
+      void listBridgePrinters()
+        .then(setBridgePrinters)
+        .catch(() => setBridgePrinters([]));
+    } else if (bridgeStatus.state === 'offline') {
+      setBridgePrinters([]);
+    }
+  }, [bridgeStatus.state]);
 
   const handleTestPrint = async () => {
     setBridgeBusy(true);
@@ -277,6 +284,21 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
         setTestPrintMsg(`Test page sent via ${result.transport} → ${result.target ?? 'printer'}`);
       } else {
         setTestPrintMsg(result.error ?? 'Test print failed');
+      }
+    } finally {
+      setBridgeBusy(false);
+    }
+  };
+
+  const handleTestDrawer = async () => {
+    setBridgeBusy(true);
+    setTestPrintMsg(null);
+    try {
+      const result = await openCashDrawer();
+      if (result.ok) {
+        setTestPrintMsg(`Cash drawer kick sent via ${result.transport} → ${result.target ?? 'printer'}`);
+      } else {
+        setTestPrintMsg(result.error ?? 'Cash drawer kick failed');
       }
     } finally {
       setBridgeBusy(false);
@@ -2126,11 +2148,23 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                     <div className="flex items-start gap-2.5">
                       <Usb className="w-4 h-4 mt-0.5 text-[#F28C28] flex-shrink-0" />
                       <div>
-                        <h4 className="font-bold text-slate-800">Local Print Bridge</h4>
+                        <h4 className="font-bold text-slate-800">
+                          {isDesktopApp()
+                            ? 'SamTill Desktop Hardware Engine'
+                            : 'Thermal Printer & Cash Drawer'}
+                        </h4>
                         <p className="text-[11px] text-slate-500">
-                          Helper service running on this till (
-                          <span className="font-mono">{bridgeUrl()}</span>) that sends receipt
-                          bytes straight to the thermal printer.
+                          {isDesktopApp()
+                            ? 'Built directly into this Windows Desktop app — no external print-bridge setup required.'
+                            : (
+                              <>
+                                Direct hardware printing is built into the{' '}
+                                <span className="font-semibold">SamTill POS Windows (.exe)</span>{' '}
+                                installer (or local bridge at{' '}
+                                <span className="font-mono">{bridgeUrl()}</span>). Owners &amp;
+                                admins on mobile PWA manage inventory &amp; live sales normally.
+                              </>
+                            )}
                         </p>
                       </div>
                     </div>
@@ -2149,7 +2183,9 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                     {bridgeStatus.state === 'online' ? (
                       <>
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        <span className="text-emerald-700">Connected</span>
+                        <span className="text-emerald-700">
+                          {isDesktopApp() ? 'Desktop Hardware Active' : 'Connected'}
+                        </span>
                         <span className="text-slate-500 font-medium">
                           {bridgeStatus.printer
                             ? `→ ${bridgeStatus.printer}`
@@ -2159,9 +2195,13 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                     ) : bridgeStatus.state === 'offline' ? (
                       <>
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                        <span className="text-amber-700">Not running</span>
+                        <span className="text-amber-700">
+                          {isDesktopApp() ? 'Hardware unavailable' : 'Browser print mode'}
+                        </span>
                         <span className="text-slate-500 font-medium">
-                          start it with <span className="font-mono">npm run print-bridge</span>
+                          {isDesktopApp()
+                            ? 'Connect your USB/LAN receipt printer in Windows Printers & Scanners.'
+                            : 'Use the SamTill Windows (.exe) app on the cashier PC for silent ESC/POS printing & drawer kick.'}
                         </span>
                       </>
                     ) : (
@@ -2198,7 +2238,7 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <button
                       type="button"
                       onClick={() => void handleTestPrint()}
@@ -2207,8 +2247,76 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                     >
                       {bridgeBusy ? 'Sending…' : 'Test Print'}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleTestDrawer()}
+                      disabled={bridgeBusy || bridgeStatus.state !== 'online' || !terminalSettings.cash_drawer_enabled}
+                      className="px-3 py-1.5 rounded-lg bg-[#102A4C] hover:bg-slate-800 text-white text-[11px] font-black transition disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Test Cash Drawer
+                    </button>
                     {testPrintMsg && (
                       <span className="text-[11px] text-slate-600 font-medium">{testPrintMsg}</span>
+                    )}
+                  </div>
+
+                  {/* Cash drawer kick settings (RJ11 via thermal printer DK port) */}
+                  <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <h4 className="font-bold text-slate-800 text-xs">
+                          Cash Drawer Kick (RJ11 via Printer)
+                        </h4>
+                        <p className="text-[11px] text-slate-500">
+                          Sends ESC/POS drawer kick pulse through the printer&apos;s DK port
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        aria-label="Enable cash drawer kick"
+                        checked={terminalSettings.cash_drawer_enabled}
+                        onChange={(e) =>
+                          updateTerminalSettings({ cash_drawer_enabled: e.target.checked })
+                        }
+                        className="w-5 h-5 accent-[#F28C28] rounded cursor-pointer flex-shrink-0"
+                      />
+                    </div>
+
+                    {terminalSettings.cash_drawer_enabled && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                        <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 cursor-pointer">
+                          <span className="text-[11px] font-bold text-slate-700">
+                            Auto-open on cash sales
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={terminalSettings.cash_drawer_on_cash_sale}
+                            onChange={(e) =>
+                              updateTerminalSettings({
+                                cash_drawer_on_cash_sale: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 accent-[#F28C28] rounded cursor-pointer"
+                          />
+                        </label>
+
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                          <span className="text-[11px] font-bold text-slate-700">RJ11 Kick Pin</span>
+                          <select
+                            aria-label="RJ11 Kick Pin"
+                            value={String(terminalSettings.cash_drawer_pin)}
+                            onChange={(e) =>
+                              updateTerminalSettings({
+                                cash_drawer_pin: e.target.value === '1' ? 1 : 0,
+                              })
+                            }
+                            className="bg-white border border-slate-300 rounded-md px-2 py-1 text-[11px] font-bold text-slate-800"
+                          >
+                            <option value="0">Pin 2 (Standard)</option>
+                            <option value="1">Pin 5 (Alternate)</option>
+                          </select>
+                        </div>
+                      </div>
                     )}
                   </div>
                 </div>

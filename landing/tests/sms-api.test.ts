@@ -28,6 +28,7 @@ import {GET as historyGet} from '../api/sms/history.ts';
 import {POST as testSmsPost} from '../api/sms/test.ts';
 import {GET as scheduledGet} from '../api/sms/run-scheduled.ts';
 import {POST as webhookPost} from '../api/sms/webhook.ts';
+import {POST as adminDeleteTenantPost} from '../api/admin/delete-tenant.ts';
 import type {SmsDispatchConfig} from '../api/_lib/sms-env.ts';
 
 const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
@@ -673,3 +674,86 @@ test('Webhook endpoint marks matching log delivered on valid signature and rejec
     },
   );
 });
+
+test('POST /api/admin/delete-tenant enforces super_admin role and skips missing parked_carts table safely', async () => {
+  const cfg = makeDispatchConfig();
+  const superJwt = await signHs256Jwt(
+    {
+      sub: TEST_USER_ID,
+      iss: `${cfg.supabaseUrl}/auth/v1`,
+      aud: 'authenticated',
+      role: 'authenticated',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    },
+    cfg.authJwtSecret!,
+  );
+
+  let currentProfileRole: 'shop_owner' | 'super_admin' = 'shop_owner';
+  const deletedTables: string[] = [];
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (url.includes('/rest/v1/profiles')) {
+      return new Response(JSON.stringify([{id: TEST_USER_ID, role: currentProfileRole}]), {
+        status: 200,
+      });
+    }
+    if (url.includes('/rest/v1/tenant_memberships') && method === 'GET') {
+      return new Response(
+        JSON.stringify([{tenant_id: TEST_TENANT_ID, role: 'shop_owner', is_active: true}]),
+        {status: 200},
+      );
+    }
+    if (method === 'DELETE') {
+      const match = /\/rest\/v1\/([^?]+)/.exec(url);
+      const table = match ? match[1] : '';
+      if (table === 'parked_carts') {
+        return new Response(
+          JSON.stringify({code: 'PGRST205', message: 'relation "public.parked_carts" does not exist'}),
+          {status: 404},
+        );
+      }
+      deletedTables.push(table);
+      return new Response(null, {status: 204});
+    }
+    return new Response(JSON.stringify([]), {status: 200});
+  };
+
+  await withEnvAndFetch(
+    {
+      SUPABASE_URL: cfg.supabaseUrl,
+      SUPABASE_SERVICE_ROLE_KEY: cfg.supabaseServiceRoleKey,
+      SUPABASE_AUTH_JWT_SECRET: cfg.authJwtSecret,
+    },
+    mockFetch,
+    async () => {
+      const denied = await adminDeleteTenantPost(
+        new Request('http://localhost/api/admin/delete-tenant', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${superJwt}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({tenantId: TEST_TENANT_ID}),
+        }),
+      );
+      assertEqual(denied.status, 403);
+
+      currentProfileRole = 'super_admin';
+      const allowed = await adminDeleteTenantPost(
+        new Request('http://localhost/api/admin/delete-tenant', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${superJwt}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({tenantId: TEST_TENANT_ID}),
+        }),
+      );
+      assertEqual(allowed.status, 200);
+      assert(deletedTables.includes('tenants'));
+    },
+  );
+});
+

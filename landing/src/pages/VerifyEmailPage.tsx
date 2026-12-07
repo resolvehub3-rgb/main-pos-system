@@ -5,10 +5,11 @@ import StatusBanner from '../components/account/StatusBanner';
 import {COMMERCE} from '../config/commerce';
 import {accountAvailability} from '../lib/availability';
 import {verifyEmailAddress} from '../lib/authFlow';
-import {getCommerceAuth, readCommerceEnv} from '../lib/commerceClient';
+import {getCommerceAuth} from '../lib/commerceClient';
 import {nextRouteAfterSignIn, verificationParams, type ParsedRoute} from '../lib/hashRoute';
 import {navigateTo} from '../lib/navigation';
 import {createAuthProvider} from '../lib/supabaseAdapter';
+import {useCommerceConfig} from '../lib/useCommerceConfig';
 
 type State =
   | {status: 'idle'}
@@ -17,7 +18,8 @@ type State =
   | {status: 'failed'; message: string};
 
 export default function VerifyEmailPage({route}: {route: ParsedRoute}) {
-  const availability = accountAvailability(COMMERCE, readCommerceEnv());
+  const {ready: configReady, env: commerceEnv} = useCommerceConfig();
+  const availability = accountAvailability(COMMERCE, commerceEnv);
   const [state, setState] = useState<State>({status: 'idle'});
   const startedFor = useRef<string | null>(null);
 
@@ -26,7 +28,7 @@ export default function VerifyEmailPage({route}: {route: ParsedRoute}) {
   const nextRoute = nextRouteAfterSignIn(route.params);
 
   useEffect(() => {
-    if (!availability.available || !pending) return;
+    if (!configReady || !availability.available || !pending) return;
     if (startedFor.current === paramsKey) return;
     startedFor.current = paramsKey;
 
@@ -59,7 +61,15 @@ export default function VerifyEmailPage({route}: {route: ParsedRoute}) {
     return () => {
       active = false;
     };
-  }, [availability.available, pending, paramsKey]);
+  }, [configReady, availability.available, pending, paramsKey]);
+
+  if (!configReady) {
+    return (
+      <AccountShell title="Verify your email" subtitle="Customer accounts">
+        <p className="text-sm text-navy-700">Loading account service…</p>
+      </AccountShell>
+    );
+  }
 
   if (!availability.available) {
     return (

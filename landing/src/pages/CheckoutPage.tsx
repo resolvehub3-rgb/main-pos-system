@@ -6,7 +6,6 @@ import {COMMERCE} from '../config/commerce';
 import {LICENCE_TERMS, SAMTILL_PLAN, SAMTILL_PLAN_CODE} from '../config/pricing';
 import {SITE} from '../config/site';
 import {checkoutAvailability} from '../lib/availability';
-import {readCommerceEnv} from '../lib/commerceClient';
 import {
   checkoutFailureMessage,
   fetchMyAccess,
@@ -22,6 +21,7 @@ import {
 } from '../lib/checkoutClient';
 import {loginHref, registerHref} from '../lib/navigation';
 import {useAccountSession} from '../lib/useAccountSession';
+import {useCommerceConfig} from '../lib/useCommerceConfig';
 import {useHashRoute} from '../lib/useHashRoute';
 
 /**
@@ -31,7 +31,7 @@ import {useHashRoute} from '../lib/useHashRoute';
  * - Checks existing active entitlement via GET /api/subscription before charging
  *   so active subscribers clearly see their expiry date and "Open SamTill POS",
  *   with an optional "+6 Months Extension" action instead of accidental double pay.
- * - Handles Paystack return callback (`/?checkout=return&reference=...`).
+ * - Handles Moolre return callback (`/?checkout=return&reference=...`).
  */
 
 const PLAN_KEY = 'samtill_checkout_plan';
@@ -62,8 +62,9 @@ function findActiveEntitlement(entitlements: AccessEntitlement[]): AccessEntitle
 }
 
 export default function CheckoutPage() {
-  const apiBase = readCommerceEnv().apiBase;
-  const availability = checkoutAvailability(COMMERCE, readCommerceEnv());
+  const {ready: configReady, env: commerceEnv} = useCommerceConfig();
+  const apiBase = commerceEnv.apiBase;
+  const availability = checkoutAvailability(COMMERCE, commerceEnv);
   const route = useHashRoute();
   const {loading, account, signOut} = useAccountSession();
 
@@ -125,7 +126,7 @@ export default function CheckoutPage() {
     };
   }, [account, apiBase, reference]);
 
-  // Returning from Paystack: verify the reference with backoff
+  // Returning from Moolre: verify the reference with backoff
   useEffect(() => {
     if (!reference || !account || verifyState.status !== 'idle') return;
     if (verifyStarted.current === reference) return;
@@ -169,6 +170,14 @@ export default function CheckoutPage() {
 
   // ---- gates -------------------------------------------------------------
 
+  if (!configReady) {
+    return (
+      <AccountShell title="SamTill POS Subscription" subtitle="Secure online payment">
+        <p className="text-sm text-navy-700">Loading checkout service…</p>
+      </AccountShell>
+    );
+  }
+
   if (!availability.available) {
     return (
       <AccountShell title="SamTill POS Subscription" subtitle="Secure online payment">
@@ -185,7 +194,7 @@ export default function CheckoutPage() {
     );
   }
 
-  // ---- returning from Paystack ------------------------------------------
+  // ---- returning from Moolre --------------------------------------------
 
   if (reference) {
     if (!account) {
@@ -217,7 +226,7 @@ export default function CheckoutPage() {
           <div className="flex items-start gap-3 text-sm text-navy-700" role="status">
             <span className="mt-0.5 inline-block h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-navy-300 border-t-amber-600" />
             <p>
-              Confirming your payment with Paystack… this usually takes a few seconds. Please keep
+              Confirming your payment with Moolre… this usually takes a few seconds. Please keep
               this page open.
               <span className="mt-2 block font-mono text-xs text-slate-500">
                 Reference: {reference}
@@ -558,13 +567,13 @@ export default function CheckoutPage() {
         disabled={starting}
         className="mt-6 w-full rounded-full bg-amber-700 px-6 py-3.5 text-sm font-bold text-white transition-colors hover:bg-amber-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
       >
-        {starting ? 'Opening secure payment…' : `PAY NOW — ${effectiveAmount} via Paystack`}
+        {starting ? 'Opening secure payment…' : `PAY NOW — ${effectiveAmount} via Moolre`}
       </button>
 
       {starting && (
         <div className="mt-3 flex items-center gap-2.5 text-sm text-navy-700" role="status">
           <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-navy-300 border-t-amber-600" />
-          Taking you to Paystack&apos;s secure page…
+          Taking you to Moolre&apos;s secure page…
         </div>
       )}
 

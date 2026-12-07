@@ -16,7 +16,13 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      - key: PAYSTACK_SECRET_KEY
+      - key: MOOLRE_API_USER
+        sync: false
+      - key: MOOLRE_API_KEY
+        sync: false
+      - key: MOOLRE_ACCOUNT_NUMBER
+        sync: false
+      - key: MOOLRE_WEBHOOK_SECRET
         sync: false
     healthCheckPath: /api/v1/health
 

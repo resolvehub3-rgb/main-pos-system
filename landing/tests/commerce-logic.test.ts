@@ -1,41 +1,35 @@
 /**
- * Core commerce logic tests: event reducer (access granting), entitlement
- * download decisions, plan resolution, rate limiting, dedupe-key derivation.
- *
- * These are the decisions that grant or refuse access to paid software, so
- * they run against fixed clocks and fixed payloads — no network, no DB.
+ * Core commerce logic tests: Moolre event reducer (access granting), entitlement
+ * download decisions, plan resolution, rate limiting, dedupe-key derivation,
+ * and pesewa/cedi amount conversion.
  */
 
 import {
   addMonthsClamped,
   extractEventKeys,
-  mapPaystackSubscriptionStatus,
-  paystackDedupeKey,
-  reducePaystackEvent,
+  mapSubscriptionStatus,
+  moolreDedupeKey,
+  reduceMoolreEvent,
   type EntitlementState,
   type OrderState,
   type PlanState,
   type ProviderEvent,
   type ReduceContext,
-  type SubscriptionState,
 } from '../api/_lib/event-reducer.ts';
 import {
   evaluateDownloadAccess,
   toDownloadEventResult,
   type EntitlementRow,
 } from '../api/_lib/entitlement.ts';
+import {majorToMinor, minorToMajorString} from '../api/_lib/moolre-client.ts';
 import {resolveCheckoutPlan, toPublicPlan, type PlanRow} from '../api/_lib/plans.ts';
 import {checkRateLimit, type RateLimitBuckets} from '../api/_lib/rate-limit.ts';
 import {assert, assertEqual, test} from './harness.ts';
 
 const NOW = new Date('2026-06-15T12:00:00.000Z');
 
-// ---------------------------------------------------------------------------
-// factories
-// ---------------------------------------------------------------------------
-
 function makePlan(overrides: Partial<PlanState> = {}): PlanState {
-  return {code: 'business', interval_months: 6, entitlement_product: 'samtill-pos', ...overrides};
+  return {code: 'samtill-6m', interval_months: 6, entitlement_product: 'samtill-pos', ...overrides};
 }
 
 function makeOrder(overrides: Partial<OrderState> = {}): OrderState {
@@ -43,12 +37,12 @@ function makeOrder(overrides: Partial<OrderState> = {}): OrderState {
     id: 'ord-0001',
     reference: 'st_abc123def456',
     user_id: 'user-1',
-    plan_code: 'business',
-    amount_minor: 89900, // GH₵899.00 in pesewas
+    plan_code: 'samtill-6m',
+    amount_minor: 50000, // GH₵500.00 in pesewas
     currency: 'GHS',
     status: 'pending',
     paid_at: null,
-    paystack_transaction_id: null,
+    moolre_transaction_id: null,
     ...overrides,
   };
 }
@@ -58,7 +52,7 @@ function makeEntitlement(overrides: Partial<EntitlementState> = {}): Entitlement
     id: 'ent-0001',
     user_id: 'user-1',
     product_code: 'samtill-pos',
-    plan_code: 'business',
+    plan_code: 'samtill-6m',
     source_order_id: 'ord-0000',
     status: 'active',
     valid_from: '2026-01-10T00:00:00.000Z',
@@ -67,32 +61,17 @@ function makeEntitlement(overrides: Partial<EntitlementState> = {}): Entitlement
   };
 }
 
-function makeSubscription(overrides: Partial<SubscriptionState> = {}): SubscriptionState {
+function paymentSucceededEvent(overrides: Record<string, unknown> = {}): ProviderEvent {
   return {
-    id: 'sub-0001',
-    user_id: 'user-1',
-    plan_code: 'business',
-    paystack_subscription_code: 'sub_900',
-    status: 'active',
-    auto_renew: true,
-    current_period_start: '2026-01-15T12:00:00.000Z',
-    current_period_end: '2026-07-15T12:00:00.000Z',
-    cancel_at_period_end: false,
-    cancelled_at: null,
-    ...overrides,
-  };
-}
-
-function chargeSuccessEvent(overrides: Record<string, unknown> = {}): ProviderEvent {
-  return {
-    type: 'charge.success',
+    type: 'payment.succeeded',
+    eventId: 'evt_moolre_001',
     data: {
-      id: 555001,
+      transactionid: '10000001',
+      externalref: 'st_abc123def456',
       reference: 'st_abc123def456',
-      amount: 89900,
+      amount: 50000,
       currency: 'GHS',
       paid_at: '2026-06-15T12:05:00.000Z',
-      metadata: {user_id: 'user-1', plan_code: 'business'},
       ...overrides,
     },
   };
@@ -111,28 +90,52 @@ function makeContext(overrides: Partial<ReduceContext> & {event: ProviderEvent})
 }
 
 // ---------------------------------------------------------------------------
+// Moolre amount conversions (cedis <-> pesewas)
+// ---------------------------------------------------------------------------
+
+test('minorToMajorString converts pesewas to Moolre 2-decimal major string', () => {
+  assertEqual(minorToMajorString(50000), '500.00');
+  assertEqual(minorToMajorString(49950), '499.50');
+  assertEqual(minorToMajorString(5), '0.05');
+});
+
+test('majorToMinor converts Moolre major-unit strings and numbers cleanly', () => {
+  assertEqual(majorToMinor('500'), 50000);
+  assertEqual(majorToMinor('500.00'), 50000);
+  assertEqual(majorToMinor('499.5'), 49950);
+  assertEqual(majorToMinor('19.99'), 1999);
+  assertEqual(majorToMinor(500), 50000);
+  assertEqual(majorToMinor(101.25), 10125);
+  assertEqual(majorToMinor('not-a-number'), null);
+  assertEqual(majorToMinor('-10.00'), null);
+  assertEqual(majorToMinor('10.123'), null);
+});
+
+// ---------------------------------------------------------------------------
 // reducer: first payment
 // ---------------------------------------------------------------------------
 
-test('first successful charge marks the order paid and creates an entitlement', () => {
-  const reduction = reducePaystackEvent(makeContext({event: chargeSuccessEvent(), order: makeOrder()}));
+test('first successful Moolre payment marks order paid and creates 6-month entitlement', () => {
+  const reduction = reduceMoolreEvent(makeContext({event: paymentSucceededEvent(), order: makeOrder()}));
 
   assertEqual(reduction.outcome, 'applied');
   assertEqual(reduction.orderAction, 'update');
   assertEqual(reduction.orderPatch?.status, 'paid');
-  assertEqual(reduction.orderPatch?.paystack_transaction_id, 555001);
+  assertEqual(reduction.orderPatch?.moolre_transaction_id, '10000001');
   assertEqual(reduction.entitlementAction, 'create');
   assertEqual(reduction.entitlementPatch?.user_id, 'user-1');
   assertEqual(reduction.entitlementPatch?.product_code, 'samtill-pos');
   assertEqual(reduction.entitlementPatch?.status, 'active');
-  // 6-month plan from "now"
   assertEqual(reduction.entitlementPatch?.valid_from, '2026-06-15T12:00:00.000Z');
   assertEqual(reduction.entitlementPatch?.valid_to, '2026-12-15T12:00:00.000Z');
 });
 
-test('a second charge for an already-paid order is a duplicate (no double grant)', () => {
-  const reduction = reducePaystackEvent(
-    makeContext({event: chargeSuccessEvent(), order: makeOrder({status: 'paid', paid_at: '2026-06-15T12:05:00.000Z'})}),
+test('a second payment event for an already-paid order is a duplicate (no double grant)', () => {
+  const reduction = reduceMoolreEvent(
+    makeContext({
+      event: paymentSucceededEvent(),
+      order: makeOrder({status: 'paid', paid_at: '2026-06-15T12:05:00.000Z'}),
+    }),
   );
 
   assertEqual(reduction.outcome, 'duplicate');
@@ -142,8 +145,8 @@ test('a second charge for an already-paid order is a duplicate (no double grant)
 });
 
 test('amount mismatch is refused and nothing is applied', () => {
-  const reduction = reducePaystackEvent(
-    makeContext({event: chargeSuccessEvent({amount: 100}), order: makeOrder()}),
+  const reduction = reduceMoolreEvent(
+    makeContext({event: paymentSucceededEvent({amount: 100}), order: makeOrder()}),
   );
 
   assertEqual(reduction.outcome, 'needs_attention');
@@ -153,33 +156,33 @@ test('amount mismatch is refused and nothing is applied', () => {
 });
 
 test('missing amount in the payload is refused (fail closed)', () => {
-  const event = chargeSuccessEvent();
+  const event = paymentSucceededEvent();
   delete (event.data as Record<string, unknown>).amount;
-  const reduction = reducePaystackEvent(makeContext({event, order: makeOrder()}));
+  const reduction = reduceMoolreEvent(makeContext({event, order: makeOrder()}));
 
   assertEqual(reduction.outcome, 'needs_attention');
   assertEqual(reduction.orderAction, 'none');
 });
 
 test('currency mismatch is refused', () => {
-  const reduction = reducePaystackEvent(
-    makeContext({event: chargeSuccessEvent({currency: 'NGN'}), order: makeOrder()}),
+  const reduction = reduceMoolreEvent(
+    makeContext({event: paymentSucceededEvent({currency: 'NGN'}), order: makeOrder()}),
   );
 
   assertEqual(reduction.outcome, 'needs_attention');
   assertEqual(reduction.orderAction, 'none');
 });
 
-test('charge without a matching order is flagged, never guessed', () => {
-  const reduction = reducePaystackEvent(makeContext({event: chargeSuccessEvent(), order: null}));
+test('payment without a matching order is flagged, never guessed', () => {
+  const reduction = reduceMoolreEvent(makeContext({event: paymentSucceededEvent(), order: null}));
 
   assertEqual(reduction.outcome, 'needs_attention');
-  assertEqual(reduction.notes[0], 'charge_success_without_matching_order');
+  assertEqual(reduction.notes[0], 'payment_succeeded_without_matching_order');
 });
 
 test('missing plan: payment recorded but entitlement deliberately not extended', () => {
-  const reduction = reducePaystackEvent(
-    makeContext({event: chargeSuccessEvent(), order: makeOrder(), plan: null}),
+  const reduction = reduceMoolreEvent(
+    makeContext({event: paymentSucceededEvent(), order: makeOrder(), plan: null}),
   );
 
   assertEqual(reduction.outcome, 'applied');
@@ -189,27 +192,25 @@ test('missing plan: payment recorded but entitlement deliberately not extended',
 });
 
 // ---------------------------------------------------------------------------
-// reducer: renewals and stacking
+// reducer: renewals, stacking, failure
 // ---------------------------------------------------------------------------
 
 test('renewal stacks onto the end of an active window (no gap, no shortening)', () => {
-  const reduction = reducePaystackEvent(
-    makeContext({event: chargeSuccessEvent(), order: makeOrder(), entitlement: makeEntitlement()}),
+  const reduction = reduceMoolreEvent(
+    makeContext({event: paymentSucceededEvent(), order: makeOrder(), entitlement: makeEntitlement()}),
   );
 
   assertEqual(reduction.outcome, 'applied');
   assertEqual(reduction.entitlementAction, 'update');
-  // Window ends 2026-12-15; +6 months => 2027-06-15.
   assertEqual(reduction.entitlementPatch?.valid_to, '2027-06-15T12:00:00.000Z');
-  // valid_from must stay untouched while reactivating an active row.
   assert(!('valid_from' in (reduction.entitlementPatch ?? {})), 'valid_from must not be reset on extension');
   assertEqual(reduction.entitlementPatch?.source_order_id, 'ord-0001');
 });
 
 test('a lapsed window restarts from now', () => {
-  const reduction = reducePaystackEvent(
+  const reduction = reduceMoolreEvent(
     makeContext({
-      event: chargeSuccessEvent(),
+      event: paymentSucceededEvent(),
       order: makeOrder(),
       entitlement: makeEntitlement({valid_to: '2026-03-01T00:00:00.000Z'}),
     }),
@@ -219,9 +220,9 @@ test('a lapsed window restarts from now', () => {
 });
 
 test('a revoked entitlement is reactivated with a fresh valid_from', () => {
-  const reduction = reducePaystackEvent(
+  const reduction = reduceMoolreEvent(
     makeContext({
-      event: chargeSuccessEvent(),
+      event: paymentSucceededEvent(),
       order: makeOrder(),
       entitlement: makeEntitlement({status: 'revoked'}),
     }),
@@ -232,117 +233,46 @@ test('a revoked entitlement is reactivated with a fresh valid_from', () => {
   assertEqual(reduction.entitlementPatch?.valid_to, '2026-12-15T12:00:00.000Z');
 });
 
-test('charge.success carrying a subscription code links/creates the subscription', () => {
-  const reduction = reducePaystackEvent(
-    makeContext({
-      event: chargeSuccessEvent({subscription: {subscription_code: 'sub_901'}}),
-      order: makeOrder(),
-    }),
-  );
-
-  assertEqual(reduction.subscriptionAction, 'create');
-  assertEqual(reduction.subscriptionPatch?.paystack_subscription_code, 'sub_901');
-  assertEqual(reduction.subscriptionPatch?.user_id, 'user-1');
-  assertEqual(reduction.subscriptionPatch?.auto_renew, true);
-  assert(reduction.notes.includes('subscription_linked'));
-});
-
-// ---------------------------------------------------------------------------
-// reducer: failure, cancellation, grace
-// ---------------------------------------------------------------------------
-
-test('failed renewal marks attention but never shortens access', () => {
+test('payment.failed marks pending order failed without touching active entitlement', () => {
   const event: ProviderEvent = {
-    type: 'invoice.payment_failed',
-    data: {subscription: {subscription_code: 'sub_900'}, status: 'pending'},
+    type: 'payment.failed',
+    data: {externalref: 'st_abc123def456', txstatus: 2},
   };
-  const reduction = reducePaystackEvent(
-    makeContext({event, subscription: makeSubscription(), entitlement: makeEntitlement()}),
+  const reduction = reduceMoolreEvent(
+    makeContext({event, order: makeOrder(), entitlement: makeEntitlement()}),
   );
 
   assertEqual(reduction.outcome, 'applied');
-  assertEqual(reduction.subscriptionPatch?.status, 'attention');
-  assertEqual(reduction.entitlementAction, 'none');
-  assert(reduction.notes.includes('renewal_failed_access_continues_until_valid_to'));
-});
-
-test('failed renewal without a matching subscription is flagged', () => {
-  const event: ProviderEvent = {type: 'invoice.payment_failed', data: {subscription: {subscription_code: 'sub_x'}}};
-  const reduction = reducePaystackEvent(makeContext({event, subscription: null}));
-
-  assertEqual(reduction.outcome, 'needs_attention');
-});
-
-test('cancellation keeps entitlement untouched (access runs to valid_to)', () => {
-  const event: ProviderEvent = {type: 'subscription.disable', data: {subscription_code: 'sub_900'}};
-  const reduction = reducePaystackEvent(
-    makeContext({event, subscription: makeSubscription(), entitlement: makeEntitlement()}),
-  );
-
-  assertEqual(reduction.outcome, 'applied');
-  assertEqual(reduction.subscriptionPatch?.status, 'cancelled');
-  assertEqual(reduction.subscriptionPatch?.auto_renew, false);
-  assertEqual(reduction.subscriptionPatch?.cancelled_at, NOW.toISOString());
+  assertEqual(reduction.orderAction, 'update');
+  assertEqual(reduction.orderPatch?.status, 'failed');
   assertEqual(reduction.entitlementAction, 'none');
 });
 
-test('subscription.not_renew marks non_renewing without touching access', () => {
-  const event: ProviderEvent = {type: 'subscription.not_renew', data: {subscription_code: 'sub_900'}};
-  const reduction = reducePaystackEvent(makeContext({event, subscription: makeSubscription()}));
-
-  assertEqual(reduction.subscriptionPatch?.status, 'non_renewing');
-  assertEqual(reduction.subscriptionPatch?.cancel_at_period_end, true);
-  assertEqual(reduction.entitlementAction, 'none');
-});
-
-test('subscription.create updates an existing row from provider status', () => {
+test('payment.failed never downgrades an already-paid order', () => {
   const event: ProviderEvent = {
-    type: 'subscription.create',
-    data: {subscription_code: 'sub_900', status: 'active', next_payment_date: '2026-07-15T12:00:00.000Z'},
+    type: 'payment.failed',
+    data: {externalref: 'st_abc123def456', txstatus: 2},
   };
-  const reduction = reducePaystackEvent(
-    makeContext({event, subscription: makeSubscription({paystack_subscription_code: null})}),
+  const reduction = reduceMoolreEvent(
+    makeContext({event, order: makeOrder({status: 'paid', paid_at: '2026-06-15T12:05:00.000Z'})}),
   );
 
-  assertEqual(reduction.subscriptionAction, 'update');
-  assertEqual(reduction.subscriptionPatch?.paystack_subscription_code, 'sub_900');
-  assertEqual(reduction.subscriptionPatch?.current_period_end, '2026-07-15T12:00:00.000Z');
-});
-
-test('subscription.create without a linkable user/plan is flagged, not guessed', () => {
-  const event: ProviderEvent = {type: 'subscription.create', data: {subscription_code: 'sub_902', status: 'active'}};
-  const reduction = reducePaystackEvent(makeContext({event, profile: null, plan: null}));
-
-  assertEqual(reduction.outcome, 'needs_attention');
-  assertEqual(reduction.notes[0], 'subscription_create_cannot_link_user_or_plan');
-});
-
-test('subscription.create with profile+plan creates the row', () => {
-  const event: ProviderEvent = {type: 'subscription.create', data: {subscription_code: 'sub_902', status: 'active'}};
-  const reduction = reducePaystackEvent(
-    makeContext({event, profile: {id: 'user-7'}, plan: makePlan({code: 'starter'})}),
-  );
-
-  assertEqual(reduction.subscriptionAction, 'create');
-  assertEqual(reduction.subscriptionPatch?.user_id, 'user-7');
-  assertEqual(reduction.subscriptionPatch?.plan_code, 'starter');
-});
-
-test('unknown event types are ignored (never applied)', () => {
-  const reduction = reducePaystackEvent(
-    makeContext({event: {type: 'some.future.event', data: {}}, order: makeOrder()}),
-  );
-
-  assertEqual(reduction.outcome, 'ignored');
+  assertEqual(reduction.outcome, 'duplicate');
   assertEqual(reduction.orderAction, 'none');
 });
 
-test('dispute events are ignored pending a refund policy decision', () => {
-  const reduction = reducePaystackEvent(
-    makeContext({event: {type: 'charge.dispute.create', data: {id: 9}}, order: makeOrder()}),
+test('informational and unknown event types are ignored (never applied)', () => {
+  const pending = reduceMoolreEvent(
+    makeContext({event: {type: 'payment.pending', data: {}}, order: makeOrder()}),
   );
+  assertEqual(pending.outcome, 'ignored');
+  assertEqual(pending.orderAction, 'none');
 
-  assertEqual(reduction.outcome, 'ignored');
+  const unknown = reduceMoolreEvent(
+    makeContext({event: {type: 'some.future.event', data: {}}, order: makeOrder()}),
+  );
+  assertEqual(unknown.outcome, 'ignored');
+  assertEqual(unknown.orderAction, 'none');
 });
 
 // ---------------------------------------------------------------------------
@@ -355,50 +285,45 @@ test('addMonthsClamped handles short months (31 Jan -> 28 Feb)', () => {
   assertEqual(addMonthsClamped(new Date('2026-06-15T12:00:00.000Z'), 6).toISOString(), '2026-12-15T12:00:00.000Z');
 });
 
-test('extractEventKeys finds reference, subscription code and email', () => {
+test('extractEventKeys finds Moolre externalref, reference, and email', () => {
   const keys = extractEventKeys({
-    type: 'charge.success',
+    type: 'payment.succeeded',
     data: {
-      reference: 'st_abc123def456',
-      subscription: {subscription_code: 'sub_900'},
+      externalref: 'st_abc123def456',
       customer: {email: 'buyer@example.com'},
     },
   });
   assertEqual(keys.orderReference, 'st_abc123def456');
-  assertEqual(keys.subscriptionCode, 'sub_900');
   assertEqual(keys.customerEmail, 'buyer@example.com');
 });
 
-test('extractEventKeys falls back to metadata for the subscription code', () => {
-  const keys = extractEventKeys({
-    type: 'charge.success',
-    data: {metadata: {paystack_subscription_code: 'sub_903'}, email: 'buyer@example.com'},
-  });
-  assertEqual(keys.subscriptionCode, 'sub_903');
-  assertEqual(keys.customerEmail, 'buyer@example.com');
-  assertEqual(keys.orderReference, null);
-});
-
-test('paystackDedupeKey prefers the provider object id', () => {
+test('moolreDedupeKey prefers event_id, then transactionid/externalref, then sha256', () => {
   assertEqual(
-    paystackDedupeKey({type: 'charge.success', data: {id: 555001, reference: 'st_x'}}, 'feedface'),
-    'charge.success:555001',
+    moolreDedupeKey(
+      {type: 'payment.succeeded', eventId: 'evt_123', data: {transactionid: '999', externalref: 'st_x'}},
+      'feedface',
+    ),
+    'payment.succeeded:evt_123',
   );
   assertEqual(
-    paystackDedupeKey({type: 'charge.success', data: {reference: 'st_x'}}, 'feedface'),
-    'charge.success:st_x',
+    moolreDedupeKey({type: 'payment.succeeded', data: {transactionid: '999', externalref: 'st_x'}}, 'feedface'),
+    'payment.succeeded:999',
   );
   assertEqual(
-    paystackDedupeKey({type: 'mystery.event', data: {}}, 'feedface'),
+    moolreDedupeKey({type: 'payment.succeeded', data: {externalref: 'st_x'}}, 'feedface'),
+    'payment.succeeded:st_x',
+  );
+  assertEqual(
+    moolreDedupeKey({type: 'mystery.event', data: {}}, 'feedface'),
     'mystery.event:sha256:feedface',
   );
 });
 
-test('mapPaystackSubscriptionStatus maps known values and defaults safely', () => {
-  assertEqual(mapPaystackSubscriptionStatus('attention'), 'attention');
-  assertEqual(mapPaystackSubscriptionStatus('cancelled'), 'cancelled');
-  assertEqual(mapPaystackSubscriptionStatus('something_new'), 'active');
-  assertEqual(mapPaystackSubscriptionStatus(undefined), 'active');
+test('mapSubscriptionStatus maps known values and defaults safely', () => {
+  assertEqual(mapSubscriptionStatus('attention'), 'attention');
+  assertEqual(mapSubscriptionStatus('cancelled'), 'cancelled');
+  assertEqual(mapSubscriptionStatus('something_new'), 'active');
+  assertEqual(mapSubscriptionStatus(undefined), 'active');
 });
 
 // ---------------------------------------------------------------------------
@@ -571,7 +496,7 @@ test('rate limiter allows up to the limit then blocks with retry-after', () => {
   assertEqual([second.allowed, second.remaining], [true, 1]);
   assertEqual([third.allowed, third.remaining], [true, 0]);
   assertEqual(fourth.allowed, false);
-  assertEqual(fourth.retryAfterSeconds, 57); // resetAt 61_000 - now 4_000
+  assertEqual(fourth.retryAfterSeconds, 57);
 });
 
 test('rate limit window resets after expiry', () => {

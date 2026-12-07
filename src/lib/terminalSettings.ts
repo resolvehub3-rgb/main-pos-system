@@ -28,6 +28,12 @@ export interface TerminalSettings {
    * a USB printer if it can find one, otherwise the OS default.
    */
   bridge_printer: string;
+  /** Allow sending ESC/POS cash drawer kick pulses (`ESC p`) via the thermal printer. */
+  cash_drawer_enabled: boolean;
+  /** Automatically pop the cash drawer when completing a cash sale. */
+  cash_drawer_on_cash_sale: boolean;
+  /** RJ11 drawer kick pin (`0` = Pin 2 standard, `1` = Pin 5 alternate). */
+  cash_drawer_pin: 0 | 1;
 }
 
 const STORAGE_KEY = 'samtech_terminal_settings_v1';
@@ -39,6 +45,9 @@ const DEFAULT_SETTINGS: TerminalSettings = {
   till_id: 'POS-ACCRA-TILL-01',
   print_method: 'auto',
   bridge_printer: '',
+  cash_drawer_enabled: true,
+  cash_drawer_on_cash_sale: true,
+  cash_drawer_pin: 0,
 };
 
 const listeners = new Set<() => void>();

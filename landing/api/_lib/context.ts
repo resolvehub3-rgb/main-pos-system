@@ -2,16 +2,15 @@
  * Loads the database state a provider event needs, producing the
  * ReduceContext consumed by the pure event reducer.
  *
- * Shared by /api/webhooks/paystack and /api/verify so both paths see the
+ * Shared by /api/webhooks/moolre and /api/verify so both paths see the
  * same rows in the same shape. All reads use the service role (server-only).
  *
  * Loading strategy:
  *   - order        by the event's transaction reference (or a pre-loaded row),
  *   - plan         from the order's plan_code (never from event payload),
  *   - entitlement  the widest current window for the user + product,
- *   - subscription by Paystack subscription code when the event carries one,
- *   - profile      by customer email — only used to link a subscription row
- *                  that arrives before its charge.
+ *   - subscription by subscription code when present,
+ *   - profile      by customer email when needed.
  */
 
 import type {CommerceConfig} from './env.ts';
@@ -29,7 +28,7 @@ export interface OrderRow {
   currency: string;
   status: 'pending' | 'paid' | 'failed' | 'refunded';
   paid_at: string | null;
-  paystack_transaction_id: number | null;
+  moolre_transaction_id?: string | null;
 }
 
 export interface EntitlementRowFull {
@@ -66,7 +65,7 @@ export interface ProfileRow {
   id: string;
 }
 
-const ORDER_COLUMNS = 'id,reference,user_id,plan_code,amount_minor,currency,status,paid_at,paystack_transaction_id';
+const ORDER_COLUMNS = 'id,reference,user_id,plan_code,amount_minor,currency,status,paid_at';
 const ENTITLEMENT_COLUMNS = 'id,user_id,product_code,plan_code,source_order_id,status,valid_from,valid_to';
 const SUBSCRIPTION_COLUMNS =
   'id,user_id,plan_code,paystack_subscription_code,status,auto_renew,current_period_start,current_period_end,cancel_at_period_end,cancelled_at';

@@ -3,7 +3,7 @@
  *
  * The backend API (/api/checkout, /api/verify, /api/plans, /api/subscription)
  * enforces all payment and security checks server-side against Supabase and
- * Paystack.
+ * Moolre.
  */
 
 export const COMMERCE = {
@@ -13,6 +13,6 @@ export const COMMERCE = {
   /** Customer sign-in and registration via the Supabase project. */
   accountEnabled: true,
 
-  /** Online payment (Paystack hosted checkout for the 6-Month Subscription). */
+  /** Online payment (Moolre hosted checkout for the 6-Month Subscription). */
   paymentsEnabled: true,
 } as const;

@@ -17,4 +17,4 @@ SamTill POS is a production-ready, multi-tenant supermarket and retail POS SaaS 
 3. **Backend & API**: Node.js + Express + TypeScript
    - Modular REST API under `/api/v1`
    - Server-authoritative checkout validation to prevent client-side price tampering
-   - Webhook processing for Paystack and Mobile Money providers
+   - Webhook processing for Moolre (Mobile Money & Cards)

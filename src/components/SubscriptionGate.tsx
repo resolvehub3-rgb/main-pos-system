@@ -48,7 +48,7 @@ export const SubscriptionGate: React.FC<SubscriptionGateProps> = ({
     const verifyPayment = async () => {
       setVerifying(true);
       setError(null);
-      setStatusMessage('Verifying your GH₵500.00 payment with Paystack…');
+      setStatusMessage('Verifying your GH₵500.00 payment with Moolre…');
 
       const token = await db.getAuthAccessToken();
       if (!token) {
@@ -148,7 +148,7 @@ export const SubscriptionGate: React.FC<SubscriptionGateProps> = ({
       }
 
       if (!res.ok || !body.authorizationUrl) {
-        setError(body.message || 'Could not start Paystack checkout right now. Please try again.');
+        setError(body.message || 'Could not start Moolre checkout right now. Please try again.');
         setPaying(false);
         return;
       }
@@ -256,7 +256,7 @@ export const SubscriptionGate: React.FC<SubscriptionGateProps> = ({
               {verifying
                 ? 'Verifying Payment…'
                 : paying
-                  ? 'Opening Paystack Checkout…'
+                  ? 'Opening Moolre Checkout…'
                   : 'PAY NOW — GH₵500.00'}
             </button>
           ) : (

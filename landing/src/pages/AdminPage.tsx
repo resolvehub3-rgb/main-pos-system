@@ -12,8 +12,9 @@ import {
   type AdminAccountRow,
   type ApprovalStatus,
 } from '../lib/accountStatus';
-import {getCommerceAuth, readCommerceEnv} from '../lib/commerceClient';
+import {getCommerceAuth} from '../lib/commerceClient';
 import {useAccountSession} from '../lib/useAccountSession';
+import {useCommerceConfig} from '../lib/useCommerceConfig';
 
 /**
  * Super-admin approval dashboard.
@@ -49,7 +50,8 @@ function statusBadge(status: ApprovalStatus) {
 }
 
 export default function AdminPage() {
-  const availability = accountAvailability(COMMERCE, readCommerceEnv());
+  const {ready: configReady, env: commerceEnv} = useCommerceConfig();
+  const availability = accountAvailability(COMMERCE, commerceEnv);
   const {loading, account, signOut} = useAccountSession();
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
   const [accounts, setAccounts] = useState<AdminAccountRow[]>([]);
@@ -58,7 +60,7 @@ export default function AdminPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{tone: BannerTone; message: string} | null>(null);
 
-  const client = getCommerceAuth();
+  const client = configReady ? getCommerceAuth() : null;
   const userId = account?.userId ?? '';
 
   const load = useCallback(async () => {
@@ -116,6 +118,14 @@ export default function AdminPage() {
     } else {
       setBanner({tone: 'error', message: result.message});
     }
+  }
+
+  if (!configReady) {
+    return (
+      <AccountShell title="Admin" subtitle="Account approvals">
+        <p className="text-sm text-navy-700">Loading account service…</p>
+      </AccountShell>
+    );
   }
 
   if (!availability.available) {

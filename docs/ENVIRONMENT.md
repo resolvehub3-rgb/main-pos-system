@@ -18,13 +18,15 @@ its own environment — never copy a value between rows marked "keep apart".
 | `SUPABASE_COMMERCE_URL` | yes | no | Dedicated commerce Supabase project base URL |
 | `SUPABASE_COMMERCE_SERVICE_ROLE_KEY` | yes | **yes** | Service-role key (bypasses RLS); server only |
 | `SUPABASE_AUTH_JWT_SECRET` | yes | **yes** | HS256 secret used to verify commerce access tokens |
-| `PAYSTACK_SECRET_KEY` | yes | **yes** | `sk_test_…` until `ALLOW_LIVE_PAYMENTS=true` |
-| `PAYSTACK_WEBHOOK_SECRET` | recommended | **yes** | HMAC secret for `x-paystack-signature` (defaults to the secret key) |
-| `PAYSTACK_PUBLIC_KEY` | no | no | Reserved; unused by current code |
-| `APP_BASE_URL` | yes | no | Public site origin → Paystack `callback_url` |
+| `MOOLRE_API_USER` | yes | **yes** | Moolre API username (`X-API-USER`) |
+| `MOOLRE_API_KEY` | yes | **yes** | Moolre API public/access key (`X-API-PUBKEY`) |
+| `MOOLRE_ACCOUNT_NUMBER` | yes | no | Moolre wallet/account number for Web POS & status checks |
+| `MOOLRE_WEBHOOK_SECRET` | recommended | **yes** | HMAC-SHA256 wallet secret for `X-Moolre-Signature` webhooks |
+| `MOOLRE_API_URL` | no | no | Override API origin (defaults to `https://sandbox.moolre.com` unless `ALLOW_LIVE_PAYMENTS=true`) |
+| `APP_BASE_URL` | yes | no | Public site origin → Moolre `redirect` & `callback` URLs |
 | `CHECKOUT_ENABLED` | launch gate | no | Literal `true` enables `POST /api/checkout` |
 | `PUBLISH_PRICES` | launch gate | no | Literal `true` enables `GET /api/plans` |
-| `ALLOW_LIVE_PAYMENTS` | live switch | no | Must be `true` before a `sk_live_…` key is accepted |
+| `ALLOW_LIVE_PAYMENTS` | live switch | no | Must be `true` before `https://api.moolre.com` is used |
 | `RESEND_API_KEY` | Phase 5 | **yes** | Reserved — transactional email not built yet |
 | `EMAIL_FROM` | Phase 5 | no | Reserved — sender address |
 
@@ -51,11 +53,7 @@ its own environment — never copy a value between rows marked "keep apart".
 > first super admin is provisioned server-side via the Supabase Admin API
 > (see `docs/SECURITY.md`).
 
-Variables that exist in `.env.example` but are read by **no running code**
-today (no backend exists in this repository): `PORT`, `NODE_ENV`, `APP_URL`,
-`PAYSTACK_SECRET_KEY`, `PAYSTACK_PUBLIC_KEY`, `VITE_API_URL`.
-`render.yaml` still describes a non-existent backend — it is legacy; the app
-deploys to Vercel (see `docs/DEPLOYMENT.md`).
+Variables that exist in legacy docs (`PORT`, `NODE_ENV`, `APP_URL`, `VITE_API_URL`) are ignored by Vercel serverless routes; `render.yaml` is legacy container configuration.
 
 ---
 
@@ -72,10 +70,10 @@ deploys to Vercel (see `docs/DEPLOYMENT.md`).
 
 | Where | What must be set |
 | --- | --- |
-| Paystack dashboard | Business/domain verified; callback URL `https://<domain>/?checkout=return`; webhook `https://<domain>/api/webhooks/paystack` + secret hash; test keys while testing |
+| Moolre dashboard | Account & wallet active; redirect URL `https://<domain>/?checkout=return`; webhook `https://<domain>/api/webhooks/moolre` + wallet secret; sandbox mode until `ALLOW_LIVE_PAYMENTS=true` |
 | Commerce Supabase | Site URL + redirect URLs for `<domain>`; Auth SMTP sender (Phase 1); row-level security verified against the anon key |
 | POS Supabase | Site URL; backups enabled (Phase 5) |
-| DNS | `<domain>` A/CNAME → hosting; must resolve before Supabase redirects or Paystack callbacks work |
+| DNS | `<domain>` A/CNAME → hosting; must resolve before Supabase redirects or Moolre callbacks work |
 
 ---
 

@@ -64,6 +64,7 @@ export const SAMTILL_PLAN: PricingPackage = {
     {label: 'Unlimited products, categories & Stock Book inventory ledger'},
     {label: 'Thermal receipt printing & Windows print bridge support'},
     {label: 'Live sales, expense, and profit analytics reports'},
+    {label: 'Automated shift, daily & monthly SMS financial reports'},
     {label: 'Customer-facing dual display & shift cash drawer control'},
     {label: 'Staff cashier accounts with PIN security & cloud backup'},
     {label: 'Offline-ready PWA resilience & 6 months updates + support'},

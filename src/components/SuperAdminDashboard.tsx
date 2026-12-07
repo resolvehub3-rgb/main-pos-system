@@ -106,6 +106,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     | 'support'
     | 'messages'
   >('overview');
+  const [confirmDeleteTenantId, setConfirmDeleteTenantId] = useState<string | null>(null);
+  const [deletingTenantId, setDeletingTenantId] = useState<string | null>(null);
+  const [shopActionBanner, setShopActionBanner] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [newShopName, setNewShopName] = useState('');
@@ -923,6 +929,33 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               </button>
             </div>
 
+            {shopActionBanner && (
+              <div
+                role="status"
+                className={`mb-5 p-3.5 rounded-xl border text-xs font-bold flex items-start justify-between gap-3 ${
+                  shopActionBanner.ok
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  {shopActionBanner.ok ? (
+                    <CheckCircle2 className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                  )}
+                  <span>{shopActionBanner.text}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShopActionBanner(null)}
+                  className="text-xs font-black opacity-70 hover:opacity-100"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {tenants.map((t) => (
                 <div
@@ -973,18 +1006,60 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       >
                         {t.is_active ? 'Suspend' : 'Activate'}
                       </button>
-                      <button
-                        onClick={async () => {
-                          if (!window.confirm('Delete ' + t.name + ' and all of its data? This cannot be undone.')) return;
-                          const ok = await db.deleteTenant(t.id);
-                          if (!ok) {
-                            window.alert('Could not delete ' + t.name + '. Reason: ' + ((window as any).__lastDeleteError || 'unknown') + '. Make sure the delete_tenant migration (20261104000002) is applied and you are signed in as a super admin.');
-                          }
-                        }}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold border border-rose-300 text-rose-700 hover:bg-rose-50 transition"
-                      >
-                        Delete
-                      </button>
+                      {confirmDeleteTenantId === t.id ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={deletingTenantId === t.id}
+                            onClick={async () => {
+                              setShopActionBanner(null);
+                              setDeletingTenantId(t.id);
+                              try {
+                                const ok = await db.deleteTenant(t.id);
+                                if (ok) {
+                                  setShopActionBanner({
+                                    ok: true,
+                                    text: `Deleted ${t.name} and all associated shop records.`,
+                                  });
+                                } else {
+                                  const reason =
+                                    (window as { __lastDeleteError?: string }).__lastDeleteError ||
+                                    'unknown error';
+                                  setShopActionBanner({
+                                    ok: false,
+                                    text: `Could not delete ${t.name}. Reason: ${reason}. Apply migration 20261207000001_fix_delete_tenant_rpc.sql in Supabase SQL Editor and confirm you are signed in as a super admin.`,
+                                  });
+                                }
+                              } finally {
+                                setDeletingTenantId(null);
+                                setConfirmDeleteTenantId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white transition"
+                          >
+                            {deletingTenantId === t.id ? 'Deleting…' : 'Confirm'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingTenantId === t.id}
+                            onClick={() => setConfirmDeleteTenantId(null)}
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-bold border border-slate-200 text-slate-600 hover:bg-slate-50 transition"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShopActionBanner(null);
+                            setConfirmDeleteTenantId(t.id);
+                          }}
+                          className="px-3 py-1.5 rounded-lg text-xs font-bold border border-rose-300 text-rose-700 hover:bg-rose-50 transition"
+                        >
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1361,8 +1436,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               <div>
                 <label className="block font-bold mb-1">Mobile Money Integration Gateway</label>
                 <select aria-label="Mobile Money Integration Gateway" className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-800">
-                  <option>Paystack Ghana (MTN MoMo, Telecel Cash, AT Money)</option>
-                  <option>Flutterwave Ghana</option>
+                  <option>Moolre Ghana (MTN MoMo, Telecel Cash, AT Money, Cards)</option>
                   <option>Direct Bank Switch / Gh-Link</option>
                 </select>
               </div>

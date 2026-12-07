@@ -2,7 +2,8 @@
 -- SamTill POS — delete a tenant (shop) and all of its data
 -- =============================================================================
 --
--- IDEMPOTENT-ish: re-run safe (uses IF EXISTS via DO blocks where needed).
+-- IDEMPOTENT: skips optional/unmigrated tables safely via to_regclass() so a
+-- missing table such as public.parked_carts never aborts tenant deletion.
 -- Run via Supabase SQL editor.
 -- =============================================================================
 
@@ -12,21 +13,41 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_table text;
+  v_tables text[] := array[
+    'sms_report_logs',
+    'sms_reporting_settings',
+    'cash_movements',
+    'inventory_movements',
+    'sale_items',
+    'payments',
+    'sales',
+    'expenses',
+    'cash_register_shifts',
+    'parked_carts',
+    'products',
+    'product_categories',
+    'customers',
+    'audit_logs',
+    'registers',
+    'branches',
+    'cashier_pins',
+    'tenant_memberships',
+    'subscriptions',
+    'users'
+  ];
 begin
   if not public.is_super_admin() then
     raise exception 'Only a super admin may delete a shop';
   end if;
 
-  delete from public.inventory_movements where tenant_id = p_tenant_id;
-  delete from public.sales where tenant_id = p_tenant_id;
-  delete from public.product_categories where tenant_id = p_tenant_id;
-  delete from public.products where tenant_id = p_tenant_id;
-  delete from public.customers where tenant_id = p_tenant_id;
-  delete from public.expenses where tenant_id = p_tenant_id;
-  delete from public.cash_register_shifts where tenant_id = p_tenant_id;
-  delete from public.parked_carts where tenant_id = p_tenant_id;
-  delete from public.branches where tenant_id = p_tenant_id;
-  delete from public.users where tenant_id = p_tenant_id;
+  foreach v_table in array v_tables loop
+    if to_regclass('public.' || v_table) is not null then
+      execute format('delete from public.%I where tenant_id = $1', v_table) using p_tenant_id;
+    end if;
+  end loop;
+
   delete from public.tenants where id = p_tenant_id;
 end;
 $$;

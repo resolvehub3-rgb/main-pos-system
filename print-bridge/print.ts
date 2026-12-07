@@ -519,6 +519,27 @@ export async function printTestPage(config: BridgeConfig): Promise<PrintResult> 
   return printJob({ data: Buffer.from(lines, 'binary') }, config);
 }
 
+/**
+ * Send a standalone ESC/POS cash drawer kick (`ESC p`) via the thermal printer's
+ * RJ11 DK port without feeding or cutting receipt paper.
+ */
+export async function openCashDrawer(
+  config: BridgeConfig,
+  opts: { printer?: string; pin?: 0 | 1 } = {},
+): Promise<PrintResult> {
+  const pinByte = opts.pin === 1 ? 0x01 : 0x00;
+  // ESC @ (init), ESC p <pin> 25 (50ms on) 250 (500ms off)
+  const payload = Uint8Array.from([0x1b, 0x40, 0x1b, 0x70, pinByte, 0x19, 0xfa]);
+  return printJob(
+    {
+      data: payload,
+      printer: opts.printer,
+      copies: 1,
+    },
+    config,
+  );
+}
+
 /** Housekeeping: remove spool files older than `maxAgeMs` (default 1 day). */
 export async function cleanSpool(spoolDir: string, maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
   try {

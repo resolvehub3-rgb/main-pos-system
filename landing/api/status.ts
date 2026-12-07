@@ -16,9 +16,10 @@ const ENDPOINTS: Array<{method: string; path: string; status: string}> = [
   {method: 'GET', path: '/api/plans', status: 'implemented_requires_backend'},
   {method: 'POST', path: '/api/checkout', status: 'implemented_requires_backend_and_approval'},
   {method: 'POST', path: '/api/verify', status: 'implemented_requires_backend_and_approval'},
-  {method: 'POST', path: '/api/webhooks/paystack', status: 'implemented_requires_backend_and_approval'},
+  {method: 'POST', path: '/api/webhooks/moolre', status: 'implemented_requires_backend_and_approval'},
   {method: 'GET', path: '/api/subscription', status: 'implemented_requires_backend'},
   {method: 'POST', path: '/api/subscription', status: 'skeleton_not_implemented'},
+  {method: 'POST', path: '/api/download', status: 'implemented_requires_backend'},
   {method: 'POST', path: '/api/contact', status: 'implemented_requires_backend'},
 ];
 

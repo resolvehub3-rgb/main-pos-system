@@ -1,5 +1,5 @@
 /**
- * Pure reduction of provider (Paystack) events into local state transitions.
+ * Pure reduction of provider (Moolre) events into local state transitions.
  *
  * Why a pure function: this is the logic that grants or extends access to
  * paid software, so it must be deterministic and unit-testable without a
@@ -16,14 +16,11 @@
  *      different dedupe keys but the same order.
  *
  * ACCESS MODEL:
- *   - Ghana mobile money cannot be auto-debited by Paystack (official docs:
- *     subscriptions support card + Nigerian direct debit only), so renewals
- *     are typically a NEW order + charge.success that EXTENDS the current
- *     entitlement (stacked onto valid_to — never a gap, never a shortening),
- *   - a failed renewal (`invoice.payment_failed`) marks the subscription
- *     `attention` but NEVER shortens access: the customer keeps access until
- *     valid_to, after which downloads stop automatically,
- *   - cancellation/disable events also never shorten access.
+ *   - SamTill POS uses a single upfront GH₵500.00 payment for 6 calendar months
+ *     of access via Moolre (Mobile Money & Card). Renewals are a new order +
+ *     verified payment that EXTENDS the current entitlement (stacked onto
+ *     valid_to — never a gap, never a shortening),
+ *   - Cancellation/failure events never shorten active paid access.
  */
 
 export type IsoString = string;
@@ -38,7 +35,7 @@ export interface OrderState {
   currency: string;
   status: 'pending' | 'paid' | 'failed' | 'refunded';
   paid_at: IsoString | null;
-  paystack_transaction_id: number | null;
+  moolre_transaction_id?: string | null;
 }
 
 export interface EntitlementState {
@@ -77,6 +74,7 @@ export interface ProfileState {
 
 export interface ProviderEvent {
   type: string;
+  eventId?: string;
   data: Record<string, unknown>;
 }
 
@@ -155,10 +153,18 @@ export interface EventKeys {
 export function extractEventKeys(event: ProviderEvent): EventKeys {
   const data = event.data ?? {};
 
-  let orderReference: string | null = typeof data.reference === 'string' ? data.reference : null;
+  let orderReference: string | null =
+    typeof data.reference === 'string' && data.reference.trim().length > 0
+      ? data.reference.trim()
+      : typeof data.externalref === 'string' && data.externalref.trim().length > 0
+        ? data.externalref.trim()
+        : null;
+
   if (orderReference === null && typeof data.transaction === 'object' && data.transaction !== null) {
     const nested = (data.transaction as Record<string, unknown>).reference;
-    if (typeof nested === 'string') orderReference = nested;
+    if (typeof nested === 'string' && nested.trim().length > 0) {
+      orderReference = nested.trim();
+    }
   }
 
   let subscriptionCode: string | null = null;
@@ -173,7 +179,7 @@ export function extractEventKeys(event: ProviderEvent): EventKeys {
   if (subscriptionCode === null) {
     const metadata = data.metadata;
     if (typeof metadata === 'object' && metadata !== null) {
-      const code = (metadata as Record<string, unknown>).paystack_subscription_code;
+      const code = (metadata as Record<string, unknown>).subscription_code;
       if (typeof code === 'string') subscriptionCode = code;
     }
   }
@@ -190,15 +196,22 @@ export function extractEventKeys(event: ProviderEvent): EventKeys {
 }
 
 /**
- * Build the deduplication key for a webhook delivery.
- * Prefers the provider's own object id (stable across retries); falls back
- * to a hash of the raw body so byte-identical redeliveries still collapse.
+ * Build the deduplication key for a Moolre webhook delivery.
+ * Prefers Moolre's top-level `event_id` (`evt_...`), then transaction id or
+ * externalref; falls back to a SHA-256 hash of the raw body.
  */
-export function paystackDedupeKey(event: ProviderEvent, rawBodySha256: string): string {
+export function moolreDedupeKey(event: ProviderEvent, rawBodySha256: string): string {
   const data = event.data ?? {};
-  const candidate = data.id ?? data.subscription_code ?? data.reference;
+  const candidate =
+    event.eventId ??
+    data.event_id ??
+    data.transactionid ??
+    data.id ??
+    data.externalref ??
+    data.reference;
+
   if (candidate !== undefined && candidate !== null) {
-    const asString = String(candidate);
+    const asString = String(candidate).trim();
     if (asString.length > 0 && asString.length <= 120) {
       return `${event.type}:${asString}`;
     }
@@ -206,8 +219,8 @@ export function paystackDedupeKey(event: ProviderEvent, rawBodySha256: string): 
   return `${event.type}:sha256:${rawBodySha256}`;
 }
 
-/** Map a Paystack subscription status onto our enum (unknown -> active). */
-export function mapPaystackSubscriptionStatus(value: unknown): SubscriptionStatus {
+/** Map a subscription status onto our enum (unknown -> active). */
+export function mapSubscriptionStatus(value: unknown): SubscriptionStatus {
   switch (value) {
     case 'active':
     case 'attention':
@@ -224,19 +237,19 @@ export function mapPaystackSubscriptionStatus(value: unknown): SubscriptionStatu
 // per-event reducers
 // ---------------------------------------------------------------------------
 
-function reduceChargeSuccess(context: ReduceContext): Reduction {
+function reducePaymentSuccess(context: ReduceContext): Reduction {
   const {event, order, entitlement, plan, now} = context;
   const data = event.data ?? {};
 
   if (!order) {
-    return base('needs_attention', ['charge_success_without_matching_order']);
+    return base('needs_attention', ['payment_succeeded_without_matching_order']);
   }
   if (order.status === 'paid') {
     return base('duplicate', ['order_already_paid']);
   }
 
-  // Integrity checks against the provider's copy of what was charged.
-  if (typeof data.amount !== 'number' || data.amount !== order.amount_minor) {
+  // Integrity checks against the provider's copy of what was paid (minor units).
+  if (typeof data.amount !== 'number' || !Number.isInteger(data.amount) || data.amount !== order.amount_minor) {
     return base('needs_attention', [
       `amount_mismatch_expected_${order.amount_minor}_got_${String(data.amount)}`,
     ]);
@@ -249,17 +262,19 @@ function reduceChargeSuccess(context: ReduceContext): Reduction {
 
   const reduction = base('applied');
   const paidAt = typeof data.paid_at === 'string' ? data.paid_at : now.toISOString();
-  const transactionId = typeof data.id === 'number' ? data.id : null;
+  const rawTxId = data.transactionid ?? data.id;
+  const transactionId =
+    rawTxId !== undefined && rawTxId !== null && String(rawTxId).trim().length > 0
+      ? String(rawTxId).trim()
+      : null;
 
   reduction.orderAction = 'update';
   reduction.orderPatch = {status: 'paid', paid_at: paidAt};
   if (transactionId !== null) {
-    reduction.orderPatch.paystack_transaction_id = transactionId;
+    reduction.orderPatch.moolre_transaction_id = transactionId;
   }
 
   if (!plan) {
-    // Payment recorded, but without a plan we cannot compute an access
-    // window. Flagged for manual follow-up rather than guessed.
     reduction.notes.push('plan_missing_entitlement_not_extended');
   } else {
     const startMs = periodStartMs(entitlement, now);
@@ -275,7 +290,6 @@ function reduceChargeSuccess(context: ReduceContext): Reduction {
         source_order_id: order.id,
       };
       if (entitlement.status !== 'active') {
-        // Reactivating a previously expired/revoked row restarts its window.
         reduction.entitlementPatch.valid_from = startIso;
       }
       reduction.notes.push('entitlement_extended');
@@ -294,122 +308,24 @@ function reduceChargeSuccess(context: ReduceContext): Reduction {
     }
   }
 
-  // Link a Paystack subscription when the charge was part of one (only
-  // possible for card auto-renew, which is not enabled for Ghana MoMo).
-  const subscriptionCode = extractEventKeys(event).subscriptionCode;
-  if (subscriptionCode) {
-    if (context.subscription) {
-      const patch: Partial<SubscriptionState> = {status: 'active', auto_renew: true};
-      if (context.subscription.paystack_subscription_code === null) {
-        patch.paystack_subscription_code = subscriptionCode;
-      }
-      reduction.subscriptionAction = 'update';
-      reduction.subscriptionPatch = patch;
-    } else {
-      reduction.subscriptionAction = 'create';
-      reduction.subscriptionPatch = {
-        user_id: order.user_id,
-        plan_code: order.plan_code,
-        paystack_subscription_code: subscriptionCode,
-        status: 'active',
-        auto_renew: true,
-        current_period_start: paidAt,
-        current_period_end: null,
-      };
-    }
-    reduction.notes.push('subscription_linked');
-  }
-
   return reduction;
 }
 
-function reduceInvoicePaymentFailed(context: ReduceContext): Reduction {
-  const {subscription} = context;
-  if (!subscription) {
-    return base('needs_attention', ['invoice_payment_failed_without_matching_subscription']);
+function reducePaymentFailed(context: ReduceContext): Reduction {
+  const {order} = context;
+  if (!order) {
+    return base('ignored', ['payment_failed_without_matching_order']);
   }
-  // Access is intentionally untouched: it runs to valid_to (grace window),
-  // after which download access stops because entitlement checks read the
-  // same valid_to. Paystack does not retry failed subscription charges.
-  const reduction = base('applied', ['renewal_failed_access_continues_until_valid_to']);
-  reduction.subscriptionAction = 'update';
-  reduction.subscriptionPatch = {status: 'attention'};
-  return reduction;
-}
-
-function reduceSubscriptionCreate(context: ReduceContext): Reduction {
-  const {event, subscription, profile, plan} = context;
-  const data = event.data ?? {};
-  const keys = extractEventKeys(event);
-
-  if (!keys.subscriptionCode) {
-    return base('needs_attention', ['subscription_create_missing_code']);
+  if (order.status === 'paid') {
+    // Never downgrade an already-paid order.
+    return base('duplicate', ['order_already_paid']);
   }
-
-  const status = mapPaystackSubscriptionStatus(data.status);
-  const nextPayment = typeof data.next_payment_date === 'string' ? data.next_payment_date : null;
-
-  if (subscription) {
-    const patch: Partial<SubscriptionState> = {status, auto_renew: status === 'active'};
-    if (subscription.paystack_subscription_code === null) {
-      patch.paystack_subscription_code = keys.subscriptionCode;
-    }
-    if (nextPayment !== null) patch.current_period_end = nextPayment;
-    const reduction = base('applied', ['subscription_updated']);
-    reduction.subscriptionAction = 'update';
-    reduction.subscriptionPatch = patch;
-    return reduction;
+  if (order.status === 'failed') {
+    return base('duplicate', ['order_already_failed']);
   }
-
-  // No local row yet. Creating one needs a user (matched by customer email)
-  // and a plan; charge.success normally creates the row first, so if either
-  // is missing we flag instead of guessing.
-  if (!profile || !plan) {
-    return base('needs_attention', ['subscription_create_cannot_link_user_or_plan']);
-  }
-
-  const reduction = base('applied', ['subscription_created']);
-  reduction.subscriptionAction = 'create';
-  reduction.subscriptionPatch = {
-    user_id: profile.id,
-    plan_code: plan.code,
-    paystack_subscription_code: keys.subscriptionCode,
-    status,
-    auto_renew: status === 'active',
-    current_period_start: context.now.toISOString(),
-    current_period_end: nextPayment,
-  };
-  return reduction;
-}
-
-function reduceSubscriptionDisable(context: ReduceContext): Reduction {
-  const {subscription, now} = context;
-  if (!subscription) {
-    return base('needs_attention', ['subscription_disable_without_matching_subscription']);
-  }
-  // Cancellation never shortens paid access: entitlements keep their valid_to.
-  const reduction = base('applied', ['subscription_cancelled_access_unchanged']);
-  reduction.subscriptionAction = 'update';
-  reduction.subscriptionPatch = {
-    status: 'cancelled',
-    auto_renew: false,
-    cancelled_at: now.toISOString(),
-  };
-  return reduction;
-}
-
-function reduceSubscriptionNotRenew(context: ReduceContext): Reduction {
-  const {subscription} = context;
-  if (!subscription) {
-    return base('needs_attention', ['subscription_not_renew_without_matching_subscription']);
-  }
-  const reduction = base('applied', ['subscription_marked_non_renewing']);
-  reduction.subscriptionAction = 'update';
-  reduction.subscriptionPatch = {
-    status: 'non_renewing',
-    auto_renew: false,
-    cancel_at_period_end: true,
-  };
+  const reduction = base('applied', ['order_marked_failed']);
+  reduction.orderAction = 'update';
+  reduction.orderPatch = {status: 'failed'};
   return reduction;
 }
 
@@ -422,32 +338,23 @@ function ignored(type: string, note: string): Reduction {
 // ---------------------------------------------------------------------------
 
 const INFORMATIONAL_EVENTS = new Set([
-  'invoice.create',
-  'invoice.update',
-  'subscription.expiring_cards',
-  'charge.dispute.create',
-  'charge.dispute.updated',
+  'payment.pending',
+  'payment.initiated',
+  'payment.expired',
 ]);
 
 /**
- * Decide the local effect of one provider event.
- * Unknown event types are ignored (recorded, never applied) — refund and
- * dispute handling is deliberately NOT implemented here because the refund
- * policy is an unresolved commercial decision (docs/01).
+ * Decide the local effect of one Moolre provider event.
+ * Unknown or informational event types are recorded and safely ignored.
  */
-export function reducePaystackEvent(context: ReduceContext): Reduction {
+export function reduceMoolreEvent(context: ReduceContext): Reduction {
   const {type} = context.event;
   switch (type) {
+    case 'payment.succeeded':
     case 'charge.success':
-      return reduceChargeSuccess(context);
-    case 'invoice.payment_failed':
-      return reduceInvoicePaymentFailed(context);
-    case 'subscription.create':
-      return reduceSubscriptionCreate(context);
-    case 'subscription.disable':
-      return reduceSubscriptionDisable(context);
-    case 'subscription.not_renew':
-      return reduceSubscriptionNotRenew(context);
+      return reducePaymentSuccess(context);
+    case 'payment.failed':
+      return reducePaymentFailed(context);
     default:
       if (INFORMATIONAL_EVENTS.has(type)) return ignored(type, 'informational_event');
       return ignored(type, 'unhandled_event_type');

@@ -1,6 +1,6 @@
 import {COMMERCE} from '../config/commerce';
 import {accountAvailability} from '../lib/availability';
-import {readCommerceEnv} from '../lib/commerceClient';
+import {useCommerceConfig} from '../lib/useCommerceConfig';
 import {Reveal} from './Reveal';
 
 /**
@@ -35,10 +35,11 @@ function statusChip(available: boolean): string {
 }
 
 export default function CommercePreview() {
+  const {env: commerceEnv} = useCommerceConfig();
   if (!COMMERCE.sectionEnabled) return null;
 
   const selfServiceOpen = COMMERCE.accountEnabled;
-  const accountGate = accountAvailability(COMMERCE, readCommerceEnv());
+  const accountGate = accountAvailability(COMMERCE, commerceEnv);
 
   return (
     <section id="accounts" className="bg-slate-50 py-20 lg:py-28">

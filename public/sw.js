@@ -3,7 +3,7 @@
  *
  * Caching policy:
  *  - SAME-ORIGIN static assets only. Requests to `/api/*` or any other origin
- *    (Supabase REST/Auth/Realtime, Paystack, print bridge on 127.0.0.1) are
+ *    (Supabase REST/Auth/Realtime, Moolre, print bridge on 127.0.0.1) are
  *    never intercepted beyond passing through and are NEVER cached.
  *  - Non-GET requests are never cached.
  *  - Hashed build assets (/assets/*) are cache-first.

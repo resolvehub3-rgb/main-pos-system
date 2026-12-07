@@ -47,16 +47,75 @@ function cleanValue(value: string, placeholderToken: string): string {
   return trimmed;
 }
 
+let runtimeEnvCache: {supabaseUrl: string; supabaseAnonKey: string} | null = null;
+let runtimeLoadPromise: Promise<PublicCommerceEnv> | null = null;
+
 export function readCommerceEnv(): PublicCommerceEnv {
   const local = readLocalPosConfig();
-  const rawUrl = cleanValue(ENV_COMMERCE_URL, 'your-project.supabase.co') ||
+  const rawUrl =
+    cleanValue(ENV_COMMERCE_URL, 'your-project.supabase.co') ||
     cleanValue(ENV_SUPABASE_URL, 'your-project.supabase.co') ||
-    cleanValue(local.url, 'your-project.supabase.co');
-  const rawKey = cleanValue(ENV_COMMERCE_ANON_KEY, 'your-anon-key') ||
+    cleanValue(local.url, 'your-project.supabase.co') ||
+    runtimeEnvCache?.supabaseUrl ||
+    '';
+  const rawKey =
+    cleanValue(ENV_COMMERCE_ANON_KEY, 'your-anon-key') ||
     cleanValue(ENV_SUPABASE_ANON_KEY, 'your-anon-key') ||
-    cleanValue(local.anonKey, 'your-anon-key');
+    cleanValue(local.anonKey, 'your-anon-key') ||
+    runtimeEnvCache?.supabaseAnonKey ||
+    '';
   const apiBase = ENV_COMMERCE_API_BASE.trim();
   return {supabaseUrl: rawUrl, supabaseAnonKey: rawKey, apiBase};
+}
+
+export function hasSyncCommerceConfig(): boolean {
+  const env = readCommerceEnv();
+  return Boolean(env.supabaseUrl && env.supabaseAnonKey);
+}
+
+/**
+ * Fetches public Supabase configuration from `/api/public-config` when Vite
+ * `VITE_*` variables were not baked into the static bundle at build time.
+ */
+export async function loadRuntimeCommerceConfig(): Promise<PublicCommerceEnv> {
+  if (hasSyncCommerceConfig()) return readCommerceEnv();
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return readCommerceEnv();
+  if (runtimeLoadPromise) return runtimeLoadPromise;
+
+  const apiBase = ENV_COMMERCE_API_BASE.trim().replace(/\/+$/, '');
+  runtimeLoadPromise = fetch(`${apiBase}/api/public-config`, {
+    method: 'GET',
+    headers: {accept: 'application/json'},
+    cache: 'no-store',
+  })
+    .then(async (response) => {
+      if (!response.ok) return readCommerceEnv();
+      const body = (await response.json().catch(() => null)) as {
+        configured?: unknown;
+        supabaseUrl?: unknown;
+        supabaseAnonKey?: unknown;
+      } | null;
+      if (
+        body &&
+        body.configured === true &&
+        typeof body.supabaseUrl === 'string' &&
+        typeof body.supabaseAnonKey === 'string' &&
+        body.supabaseUrl.trim() &&
+        body.supabaseAnonKey.trim()
+      ) {
+        runtimeEnvCache = {
+          supabaseUrl: body.supabaseUrl.trim(),
+          supabaseAnonKey: body.supabaseAnonKey.trim(),
+        };
+      }
+      return readCommerceEnv();
+    })
+    .catch(() => readCommerceEnv())
+    .finally(() => {
+      runtimeLoadPromise = null;
+    });
+
+  return runtimeLoadPromise;
 }
 
 let client: SupabaseClient | null = null;
@@ -88,4 +147,6 @@ export function getCommerceAuth(): SupabaseClient | null {
 export function resetCommerceAuthForTests(): void {
   client = null;
   clientConfigKey = '';
+  runtimeEnvCache = null;
+  runtimeLoadPromise = null;
 }

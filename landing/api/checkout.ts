@@ -1,12 +1,5 @@
 /**
- * POST /api/checkout — start a Paystack hosted checkout for a plan.
- *
- * STATUS: implemented; requires the commerce backend AND explicit approval.
- *         Fails closed with 503 `checkout_disabled` until CHECKOUT_ENABLED=true
- *         (which must only be set after the commercial decisions in
- *         docs/01-commercial-decisions.md are approved). No live credentials
- *         exist; the config loader additionally refuses non-test Paystack keys
- *         unless ALLOW_LIVE_PAYMENTS=true.
+ * POST /api/checkout — start a Moolre hosted checkout for a plan.
  *
  * Flow:
  *   1. rate limit per IP,
@@ -14,11 +7,11 @@
  *   3. resolve the plan SERVER-SIDE — any client-supplied price field is
  *      rejected (client_price_not_allowed),
  *   4. insert a `pending` order with a server-generated reference,
- *   5. initialise a hosted Paystack transaction at the database price,
- *   6. return the hosted authorization URL (no card data touches this server).
+ *   5. initialise a hosted Moolre Web POS payment link (`POST /embed/link`)
+ *      at the database price,
+ *   6. return the hosted authorization URL (no card/MoMo data touches this server).
  *
- * Deliberately sends NO Paystack `plan` parameter: this is a one-time charge
- * (prepaid access period). Card auto-renewal is an unresolved decision.
+ * One-time upfront charge for 6 calendar months of access — no recurring auto-debit.
  */
 
 import {writeAudit} from './_lib/audit.ts';
@@ -33,7 +26,7 @@ import {
   readJsonBody,
 } from './_lib/http.ts';
 import {resolveCheckoutPlan, toPublicPlan, type PlanRow} from './_lib/plans.ts';
-import {PaystackError, initializeTransaction} from './_lib/paystack-client.ts';
+import {MoolreError, initializeTransaction} from './_lib/moolre-client.ts';
 import {checkRateLimit, sharedBuckets} from './_lib/rate-limit.ts';
 import {requireSession} from './_lib/session.ts';
 import type {OrderRow} from './_lib/context.ts';
@@ -115,7 +108,8 @@ export async function POST(request: Request): Promise<Response> {
       amountMinor: plan.amount_minor,
       currency: plan.currency,
       reference,
-      callbackUrl: `${config.appBaseUrl}/?checkout=return`,
+      callbackUrl: `${config.appBaseUrl}/api/webhooks/moolre`,
+      redirectUrl: `${config.appBaseUrl}/?checkout=return&reference=${encodeURIComponent(reference)}`,
       metadata: {
         user_id: session.user.userId,
         plan_code: plan.code,
@@ -124,8 +118,8 @@ export async function POST(request: Request): Promise<Response> {
     });
 
     await updateRows(config, commerceTable(config, 'orders'), `reference=eq.${encodeURIComponent(reference)}`, {
-      paystack_authorization_url: initialized.authorizationUrl,
-    });
+      moolre_authorization_url: initialized.authorizationUrl,
+    }).catch(() => undefined);
 
     await writeAudit(config, {
       actorUserId: session.user.userId,
@@ -133,7 +127,12 @@ export async function POST(request: Request): Promise<Response> {
       action: 'checkout_initiated',
       entity: 'order',
       entityId: reference,
-      metadata: {plan_code: plan.code, amount_minor: plan.amount_minor, currency: plan.currency},
+      metadata: {
+        provider: 'moolre',
+        plan_code: plan.code,
+        amount_minor: plan.amount_minor,
+        currency: plan.currency,
+      },
     });
 
     return json({
@@ -145,8 +144,8 @@ export async function POST(request: Request): Promise<Response> {
     // The pending order stays behind; it never becomes paid without a
     // verified charge, so it is harmless.
     console.error(`commerce: checkout init failed: ${String(cause)}`);
-    if (cause instanceof PaystackError) {
-      return apiError(502, 'paystack_unavailable', 'The payment provider is unavailable. Please try again shortly.');
+    if (cause instanceof MoolreError) {
+      return apiError(502, 'moolre_unavailable', 'The payment provider is unavailable. Please try again shortly.');
     }
     return apiError(502, 'checkout_failed', 'Could not start checkout. Please try again shortly.');
   }

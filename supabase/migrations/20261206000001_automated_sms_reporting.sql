@@ -234,24 +234,41 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+  v_table text;
+  v_tables text[] := ARRAY[
+    'sms_report_logs',
+    'sms_reporting_settings',
+    'cash_movements',
+    'inventory_movements',
+    'sale_items',
+    'payments',
+    'sales',
+    'expenses',
+    'cash_register_shifts',
+    'parked_carts',
+    'products',
+    'product_categories',
+    'customers',
+    'audit_logs',
+    'registers',
+    'branches',
+    'cashier_pins',
+    'tenant_memberships',
+    'subscriptions',
+    'users'
+  ];
 BEGIN
   IF NOT public.is_super_admin() THEN
     RAISE EXCEPTION 'Only a super admin may delete a shop';
   END IF;
 
-  DELETE FROM public.sms_report_logs WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.sms_reporting_settings WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.cash_movements WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.inventory_movements WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.sales WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.product_categories WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.products WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.customers WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.expenses WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.cash_register_shifts WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.parked_carts WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.branches WHERE tenant_id = p_tenant_id;
-  DELETE FROM public.users WHERE tenant_id = p_tenant_id;
+  FOREACH v_table IN ARRAY v_tables LOOP
+    IF to_regclass('public.' || v_table) IS NOT NULL THEN
+      EXECUTE format('DELETE FROM public.%I WHERE tenant_id = $1', v_table) USING p_tenant_id;
+    END IF;
+  END LOOP;
+
   DELETE FROM public.tenants WHERE id = p_tenant_id;
 END;
 $$;

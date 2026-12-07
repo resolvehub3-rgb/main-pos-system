@@ -34,6 +34,12 @@ import { playScannerBeep, playSaleChime } from '../lib/sound';
 import { findProductByBarcode } from '../lib/barcode';
 import { useTerminalSettings } from '../lib/terminalSettings';
 import { useCustomerDisplayConnection } from '../lib/customerDisplayStatus';
+import {
+  isDesktopApp,
+  openCashDrawer,
+  shouldOpenDrawerForSale,
+  useBridgeStatus,
+} from '../lib/printBridge';
 import { ReceiptPrinterModal } from './ReceiptPrinterModal';
 import { Product, CartItem, Sale, Tenant, CashRegisterShift, ParkedCart } from '../types';
 import { db } from '../lib/supabaseClient';
@@ -138,6 +144,43 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   const terminalSettings = useTerminalSettings();
   const beepEnabled = terminalSettings.beep_enabled;
   const autoPrintEnabled = terminalSettings.auto_print_receipt;
+
+  // Real-time local thermal printer & cash drawer bridge connection (SSE).
+  const bridgeStatus = useBridgeStatus();
+  const [drawerBusy, setDrawerBusy] = useState(false);
+  const [drawerFeedback, setDrawerFeedback] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const drawerFeedbackTimerRef = useRef<number | null>(null);
+
+  const showDrawerFeedback = (kind: 'success' | 'error', text: string) => {
+    setDrawerFeedback({ kind, text });
+    if (drawerFeedbackTimerRef.current !== null) {
+      window.clearTimeout(drawerFeedbackTimerRef.current);
+    }
+    drawerFeedbackTimerRef.current = window.setTimeout(() => {
+      setDrawerFeedback(null);
+    }, 5000);
+  };
+
+  const handlePopCashDrawer = async (silentIfOffline = false) => {
+    if (drawerBusy) return;
+    setDrawerBusy(true);
+    try {
+      const result = await openCashDrawer();
+      if (result.ok) {
+        showDrawerFeedback(
+          'success',
+          `Cash drawer popped (${result.transport ?? 'bridge'}${result.target ? ` → ${result.target}` : ''}).`,
+        );
+      } else if (!silentIfOffline) {
+        showDrawerFeedback('error', result.error ?? 'Could not open cash drawer.');
+      }
+    } finally {
+      setDrawerBusy(false);
+    }
+  };
 
   // Sale shown in the automatic animated receipt-printing display
   const [printingSale, setPrintingSale] = useState<Sale | null>(null);
@@ -424,10 +467,14 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       // Animated printing display: it prints and dismisses itself automatically,
       // so the cashier never has to click Done or Print Thermal.
       // Owner preference honoured: with auto-print off, the receipt preview is
-      // shown instead so the cashier can decide to print or not.
+      // shown instead so the cashier can decide to print or not — and for cash
+      // sales we still pop the drawer immediately if the bridge is running.
       if (autoPrintEnabled) {
         setPrintingSale(sale);
       } else {
+        if (shouldOpenDrawerForSale(sale, terminalSettings) && bridgeStatus.state === 'online') {
+          void handlePopCashDrawer(true);
+        }
         onPrintLastReceipt(sale);
       }
     } catch (err: unknown) {
@@ -482,6 +529,9 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       amount,
       movementReason
     );
+    if (terminalSettings.cash_drawer_enabled && bridgeStatus.state === 'online') {
+      void handlePopCashDrawer(true);
+    }
     setShowCashMovementModal(null);
     setMovementAmount('50.00');
   };
@@ -524,6 +574,9 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       signedInCashier?.full_name || 'Cashier',
       float
     );
+    if (terminalSettings.cash_drawer_enabled && bridgeStatus.state === 'online') {
+      void handlePopCashDrawer(true);
+    }
     setShowOpenShiftModal(false);
     setOpeningFloat('');
   };
@@ -568,11 +621,14 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
     printingSale,
   ]);
 
-  // Don't leak the transient scan-message timer on unmount.
+  // Don't leak transient timers on unmount.
   useEffect(
     () => () => {
       if (scanMessageTimerRef.current !== null) {
         window.clearTimeout(scanMessageTimerRef.current);
+      }
+      if (drawerFeedbackTimerRef.current !== null) {
+        window.clearTimeout(drawerFeedbackTimerRef.current);
       }
     },
     []
@@ -729,6 +785,45 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                     ? 'Dual screen off (opens on click)'
                     : 'Customer screen not open'}
           </p>
+
+          {/* Real-time thermal printer & cash drawer bridge status */}
+          <div className="pt-1 border-t border-slate-800/80 space-y-1.5">
+            <p
+              className={`flex items-center gap-1.5 text-[10px] font-bold ${
+                bridgeStatus.state === 'online'
+                  ? 'text-emerald-400'
+                  : bridgeStatus.state === 'unknown'
+                    ? 'text-slate-400'
+                    : 'text-amber-400'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  bridgeStatus.state === 'online'
+                    ? 'bg-emerald-400 animate-pulse'
+                    : bridgeStatus.state === 'unknown'
+                      ? 'bg-slate-500 animate-pulse'
+                      : 'bg-amber-500'
+                }`}
+              />
+              {bridgeStatus.state === 'online'
+                ? `${isDesktopApp() ? 'Desktop Hardware Live' : 'Printer & Drawer live'} (${bridgeStatus.transport})`
+                : bridgeStatus.state === 'unknown'
+                  ? 'Checking printer hardware…'
+                  : 'Browser print fallback'}
+            </p>
+            {bridgeStatus.state === 'online' && terminalSettings.cash_drawer_enabled && (
+              <button
+                type="button"
+                onClick={() => void handlePopCashDrawer(false)}
+                disabled={drawerBusy}
+                className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold transition disabled:opacity-50"
+              >
+                <DollarSign className="w-3.5 h-3.5 text-[#F28C28]" />
+                <span>{drawerBusy ? 'Opening Drawer…' : 'Open Cash Drawer'}</span>
+              </button>
+            )}
+          </div>
 
           <div className="flex items-center gap-2.5 pt-1">
             <div className="w-8 h-8 rounded-full bg-orange-500/20 text-[#F28C28] font-black text-xs flex items-center justify-center">
@@ -1353,7 +1448,19 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {terminalSettings.cash_drawer_enabled && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePopCashDrawer(false)}
+                    disabled={drawerBusy}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition shadow-sm disabled:opacity-50"
+                  >
+                    <Printer className="w-4 h-4 text-[#F28C28]" />
+                    <span>{drawerBusy ? 'Opening…' : 'Open Cash Drawer'}</span>
+                  </button>
+                )}
+
                 {currentShift ? (
                   <>
                     <button
@@ -1391,6 +1498,24 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                 )}
               </div>
             </div>
+
+            {drawerFeedback && (
+              <div
+                role="status"
+                className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-semibold ${
+                  drawerFeedback.kind === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                }`}
+              >
+                <span>{drawerFeedback.text}</span>
+                <span className="text-[11px] opacity-75">
+                  {bridgeStatus.state === 'online'
+                    ? `Bridge: ${bridgeStatus.transport}`
+                    : 'Bridge offline'}
+                </span>
+              </div>
+            )}
 
             {!currentShift && (
               <div className="flex items-start gap-3 p-4 rounded-2xl bg-amber-50 border border-amber-200">

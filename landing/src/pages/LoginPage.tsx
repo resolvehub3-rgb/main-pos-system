@@ -6,11 +6,12 @@ import TextField from '../components/account/TextField';
 import {COMMERCE} from '../config/commerce';
 import {accountAvailability} from '../lib/availability';
 import {resendConfirmation, signInToAccount} from '../lib/authFlow';
-import {getCommerceAuth, readCommerceEnv} from '../lib/commerceClient';
+import {getCommerceAuth} from '../lib/commerceClient';
 import {nextRouteAfterSignIn, type ParsedRoute} from '../lib/hashRoute';
 import {navigateTo} from '../lib/navigation';
 import {createAuthProvider} from '../lib/supabaseAdapter';
 import {useAccountSession} from '../lib/useAccountSession';
+import {useCommerceConfig} from '../lib/useCommerceConfig';
 import {hasErrors, validateSignIn, type FieldErrors} from '../lib/validation';
 
 /**
@@ -23,7 +24,8 @@ import {hasErrors, validateSignIn, type FieldErrors} from '../lib/validation';
  */
 
 export default function LoginPage({route}: {route: ParsedRoute}) {
-  const availability = accountAvailability(COMMERCE, readCommerceEnv());
+  const {ready: configReady, env: commerceEnv} = useCommerceConfig();
+  const availability = accountAvailability(COMMERCE, commerceEnv);
   const {loading, account} = useAccountSession();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -42,6 +44,14 @@ export default function LoginPage({route}: {route: ParsedRoute}) {
       navigateTo(nextRouteAfterSignIn(route.params));
     }
   }, [loading, account, route.params]);
+
+  if (!configReady) {
+    return (
+      <AccountShell title="Sign in" subtitle="Customer accounts">
+        <p className="text-sm text-navy-700">Loading account service…</p>
+      </AccountShell>
+    );
+  }
 
   if (!availability.available) {
     return (

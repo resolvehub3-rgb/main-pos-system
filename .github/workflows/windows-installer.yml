@@ -1,0 +1,45 @@
+name: Build Windows Installer (.exe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'Hosted SamTill POS base URL (optional; falls back to bundled dist)'
+        required: false
+        default: ''
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install root dependencies & build web bundle
+        run: |
+          npm install
+          npm run build
+
+      - name: Configure desktop appUrl (if provided)
+        if: ${{ inputs.app_url != '' }}
+        shell: pwsh
+        run: |
+          $cfg = Get-Content electron/config.json | ConvertFrom-Json
+          $cfg.appUrl = "${{ inputs.app_url }}"
+          $cfg | ConvertTo-Json | Set-Content electron/config.json -Encoding UTF8
+
+      - name: Install Electron dependencies & build SamTill-POS-Setup.exe
+        run: |
+          npm --prefix electron install
+          npm --prefix electron run build:win
+
+      - name: Upload Windows Installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SamTill-POS-Setup-Windows
+          path: dist-electron/SamTill-POS-Setup.exe

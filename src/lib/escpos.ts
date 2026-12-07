@@ -50,6 +50,32 @@ const feed = (n: number): number[] => [ESC, 0x64, n];
 /** `GS V 66 n` — partial cut, feeding n lines first. */
 const CUT = [GS, 0x56, 0x42, 0x03];
 
+/** RJ11 drawer kick pin: 0 = Pin 2 (standard on Epson/Xprinter/Star), 1 = Pin 5. */
+export type DrawerPin = 0 | 1;
+
+export interface BuildReceiptOptions {
+  /** Append the ESC/POS cash drawer kick pulse (`ESC p`) after cutting the receipt. */
+  openCashDrawer?: boolean;
+  /** RJ11 pin to pulse (`0` = Pin 2, `1` = Pin 5). Defaults to `0`. */
+  drawerPin?: DrawerPin;
+}
+
+/**
+ * `ESC p m t1 t2` — pulse cash drawer kick connector via the thermal printer's DK/RJ11 port.
+ * `t1 = 0x19` (50ms on), `t2 = 0xFA` (500ms off) — standard Epson/Star/Xprinter timing.
+ */
+export function drawerKickSequence(pin: DrawerPin = 0): number[] {
+  return [ESC, 0x70, pin === 1 ? 0x01 : 0x00, 0x19, 0xfa];
+}
+
+/**
+ * Build a standalone ESC/POS byte stream that pops the cash drawer without feeding
+ * or cutting receipt paper.
+ */
+export function buildCashDrawerKickBytes(pin: DrawerPin = 0): Uint8Array {
+  return Uint8Array.from([...CMD_INIT, ...drawerKickSequence(pin)]);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Text normalisation                                                           */
 /* -------------------------------------------------------------------------- */
@@ -214,6 +240,7 @@ export function buildReceiptBytes(
   sale: Sale,
   tenant: Tenant,
   paperWidth: PaperWidth = 80,
+  options?: BuildReceiptOptions,
 ): Uint8Array {
   const columns = COLUMNS[paperWidth];
   const out: number[] = [];
@@ -326,6 +353,9 @@ export function buildReceiptBytes(
 
   emit(feed(4));
   emit(CUT);
+  if (options?.openCashDrawer) {
+    emit(drawerKickSequence(options.drawerPin ?? 0));
+  }
 
   return Uint8Array.from(out);
 }

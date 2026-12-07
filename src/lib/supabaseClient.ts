@@ -349,7 +349,7 @@ class DatabaseService {
     }
   }
 
-  /** Reload a tenant's server-authoritative subscription fields after Paystack verification. */
+  /** Reload a tenant's server-authoritative subscription fields after Moolre verification. */
   public async refreshTenantBilling(tenantId: string): Promise<boolean> {
     if (!this.supabaseClient || !tenantId) return false;
     try {
@@ -1683,22 +1683,67 @@ class DatabaseService {
   public async deleteTenant(tenantId: string): Promise<boolean> {
     const t = this.tenants.find((item) => item.id === tenantId);
     if (!t) return false;
+    const canonicalTenantId = toUuid(tenantId);
+
     if (this.supabaseClient) {
+      let rpcErrorMsg: string | null = null;
       try {
         const { error } = await this.supabaseClient
-          .rpc('delete_tenant', { p_tenant_id: toUuid(tenantId) });
+          .rpc('delete_tenant', { p_tenant_id: canonicalTenantId });
         if (error) {
           console.error('deleteTenant failed:', error.code, error.message, error.details, error.hint);
-          (window as any).__lastDeleteError = error.message || JSON.stringify(error);
-          return false;
+          rpcErrorMsg = error.message || JSON.stringify(error);
         }
       } catch (err) {
         console.error('deleteTenant failed:', err);
-        (window as any).__lastDeleteError = String(err);
-        return false;
+        rpcErrorMsg = err instanceof Error ? err.message : String(err);
+      }
+
+      if (rpcErrorMsg) {
+        // Attempt server-role cleanup fallback if the remote delete_tenant RPC
+        // has not yet been updated with migration 20261207000001_fix_delete_tenant_rpc.sql.
+        let fallbackSucceeded = false;
+        try {
+          const token = await this.getAuthAccessToken();
+          if (token) {
+            const res = await fetch('/api/admin/delete-tenant', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ tenantId: canonicalTenantId }),
+            });
+            if (res.ok) {
+              fallbackSucceeded = true;
+            }
+          }
+        } catch {
+          // Preserve primary RPC error below
+        }
+
+        if (!fallbackSucceeded) {
+          (window as { __lastDeleteError?: string }).__lastDeleteError = rpcErrorMsg;
+          return false;
+        }
       }
     }
-    this.tenants = this.tenants.filter((item) => item.id !== tenantId);
+
+    const belongsToDeleted = (id?: string) =>
+      id === tenantId || (id ? toUuid(id) === canonicalTenantId : false);
+
+    this.tenants = this.tenants.filter((item) => !belongsToDeleted(item.id));
+    this.branches = this.branches.filter((item) => !belongsToDeleted(item.tenant_id));
+    this.users = this.users.filter((item) => !belongsToDeleted(item.tenant_id));
+    this.products = this.products.filter((item) => !belongsToDeleted(item.tenant_id));
+    this.sales = this.sales.filter((item) => !belongsToDeleted(item.tenant_id));
+    this.customers = this.customers.filter((item) => !belongsToDeleted(item.tenant_id));
+    this.expenses = this.expenses.filter((item) => !belongsToDeleted(item.tenant_id));
+    this.shifts = this.shifts.filter((item) => !belongsToDeleted(item.tenant_id));
+    this.cashMovements = this.cashMovements.filter((item) => !belongsToDeleted(item.tenant_id));
+    this.categories = this.categories.filter((item) => !belongsToDeleted(item.tenant_id));
+    this.movements = this.movements.filter((item) => !belongsToDeleted(item.tenant_id));
+    this.parkedCarts = this.parkedCarts.filter((item) => !belongsToDeleted(item.tenant_id));
     this.notify();
     return true;
   }

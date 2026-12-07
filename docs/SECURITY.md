@@ -39,7 +39,7 @@ const ENV_SUPABASE_URL: string = import.meta.env?.VITE_SUPABASE_URL ?? '';
   throws at module load and breaks every test that imports the client.
 
 **Rule:** every env read in this app must be a statically-referenced optional
-chain. A `VITE_` var must never hold a password, service-role key, or Paystack
+chain. A `VITE_` var must never hold a password, service-role key, or Moolre
 secret.
 
 ## 2b. RLS policy rule — never widen an existing policy by adding a broader one

@@ -15,19 +15,19 @@ const FAQS: Array<{q: string; a: string}> = [
   },
   {
     q: 'How do I pay and activate my shop?',
-    a: 'Click PAY NOW on the Pricing page, sign in or create your SamTill customer account, and complete checkout securely with Paystack (Mobile Money or card). Once verified, your 6-month subscription activates immediately and you can open SamTill POS.',
+    a: 'Click PAY NOW on the Pricing page, sign in or create your SamTill customer account, and complete checkout securely with Moolre (Mobile Money or card). Once verified, your 6-month subscription activates immediately and you can open SamTill POS.',
   },
   {
-    q: 'Can I install SamTill as an app?',
-    a: 'Yes. SamTill runs as an installable Progressive Web App (PWA). Use the Install SamTill button in the navigation bar or visit Download for step-by-step instructions on Chrome, Microsoft Edge, Android, and iPhone/iPad.',
+    q: 'How do I register and download the Windows (.exe) installer?',
+    a: 'Click Register to create your SamTill account, verify your email, and sign in to My Account to download SamTillPOS.exe for your cashier counter PC. USB/LAN thermal receipt printing, RJ11 cash drawer kick, and dual customer display are built in — no separate print-bridge terminal needed.',
+  },
+  {
+    q: 'Can Owners and Super-Admins use SamTill on mobile devices?',
+    a: 'Yes. While cashiers run SamTillPOS.exe on Windows counter PCs, Shop Owners and Super-Admins can install the SamTill Mobile/Web PWA on Android, iPhone, iPad, or laptop to update products, manage staff, and monitor live sales from anywhere.',
   },
   {
     q: 'What hardware do I need?',
-    a: 'SamTill runs on Windows, Mac, tablet, or mobile browsers. For the checkout counter, it works with standard USB barcode scanners and thermal receipt printers (including Windows USB print bridge support).',
-  },
-  {
-    q: 'Does it work for multiple staff?',
-    a: 'Yes. Shop owners get full analytics and inventory management, while cashiers sign into their fast till terminal using staff PIN codes.',
+    a: 'Install SamTillPOS.exe on Windows 10/11 counter PCs for direct USB or LAN thermal receipt printers, RJ11 cash drawers, barcode scanners, and second customer monitors. Owners and admins can monitor everything from any browser or mobile PWA.',
   },
   {
     q: 'What happens to my business data?',
@@ -73,6 +73,37 @@ export default function Faq() {
             </Reveal>
           ))}
         </div>
+
+        <Reveal delayMs={150}>
+          <div className="mt-10 flex flex-col gap-4 rounded-2xl border border-amber-500/30 bg-navy-900/80 p-6 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-widest text-amber-400">
+                Windows Counter PC &amp; Mobile PWA
+              </p>
+              <h3 className="mt-1 text-lg font-extrabold text-white">
+                Register &amp; Download SamTillPOS.exe
+              </h3>
+              <p className="mt-1 text-sm text-navy-200">
+                Create your account to download the Windows (.exe) till installer, or sign in to
+                your account portal.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3 shrink-0">
+              <a
+                href="#/register"
+                className="inline-flex items-center justify-center rounded-full bg-amber-600 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-amber-700"
+              >
+                Register to Download .exe
+              </a>
+              <a
+                href="#/account"
+                className="inline-flex items-center justify-center rounded-full border border-navy-500 px-5 py-3 text-sm font-bold text-white transition-colors hover:border-amber-400 hover:text-amber-300"
+              >
+                Download SamTillPOS.exe →
+              </a>
+            </div>
+          </div>
+        </Reveal>
       </div>
     </section>
   );

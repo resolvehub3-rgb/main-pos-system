@@ -99,11 +99,11 @@ export default function App() {
     window.scrollTo({top: 0});
   }, [route.path]);
 
-  // Fold Paystack's return URL (`/?checkout=return&reference=...`) into `#/checkout?reference=...`.
+  // Fold Moolre's return URL (`/?checkout=return&reference=...`) into `#/checkout?reference=...`.
   useEffect(() => {
     if (route.path !== '/') return;
     if (route.params.get('checkout') !== 'return') return;
-    const reference = route.params.get('reference');
+    const reference = route.params.get('reference') ?? route.params.get('externalref');
     if (!reference) return;
     window.history.replaceState({}, '', window.location.pathname);
     navigateTo(`/checkout?reference=${encodeURIComponent(reference)}`);

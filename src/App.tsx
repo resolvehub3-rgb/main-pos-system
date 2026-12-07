@@ -411,6 +411,30 @@ export default function App() {
   const attemptOpenCustomerDisplay = (
     options: { fallbackToModal?: boolean } = {},
   ): 'focused' | 'opened' | 'blocked' => {
+    const desktopDisplay =
+      typeof window !== 'undefined' && window.samtillDesktop?.isDesktop
+        ? window.samtillDesktop.openCustomerDisplay
+        : undefined;
+    if (desktopDisplay) {
+      setCustomerDisplayConnection('connecting');
+      void desktopDisplay(buildCustomerDisplayUrl(displaySessionId))
+        .then((res) => {
+          if (res?.ok) {
+            setCustomerDisplayConnection('connected');
+          } else if (options.fallbackToModal) {
+            setCustomerDisplayConnection('blocked');
+            setShowCustomerDisplay(true);
+          }
+        })
+        .catch(() => {
+          if (options.fallbackToModal) {
+            setCustomerDisplayConnection('blocked');
+            setShowCustomerDisplay(true);
+          }
+        });
+      return 'opened';
+    }
+
     if (isWindowAlive(customerDisplayWindow)) {
       try {
         customerDisplayWindow?.focus();

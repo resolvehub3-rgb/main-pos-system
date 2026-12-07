@@ -10,9 +10,9 @@
  *     body is trusted,
  *   - the order must belong to the signed-in user (404 otherwise, so
  *     references cannot be probed),
- *   - the provider is asked directly (GET /transaction/verify/:reference)
+ *   - the provider is asked directly (POST /open/transact/status)
  *     and the response is checked against OUR order: status, amount,
- *     currency and metadata.user_id must all match,
+ *     currency and ownership must all match,
  *   - the actual state change runs through the same claim/reduce/apply
  *     pipeline as webhooks (idempotent; never double-extends access).
  *
@@ -40,7 +40,7 @@ import {
   rateLimited,
   readJsonBody,
 } from './_lib/http.ts';
-import {verifyTransaction, type VerifiedTransaction} from './_lib/paystack-client.ts';
+import {verifyTransaction, type VerifiedTransaction} from './_lib/moolre-client.ts';
 import {checkRateLimit, sharedBuckets} from './_lib/rate-limit.ts';
 import {requireSession} from './_lib/session.ts';
 
@@ -115,7 +115,7 @@ export async function POST(request: Request): Promise<Response> {
   try {
     verified = await verifyTransaction(config, reference);
   } catch (cause) {
-    console.error(`commerce: paystack verify failed: ${String(cause)}`);
+    console.error(`commerce: moolre verify failed: ${String(cause)}`);
     return apiError(502, 'verification_unavailable', 'Could not confirm the payment with the provider. Please try again shortly.');
   }
 
@@ -154,10 +154,12 @@ export async function POST(request: Request): Promise<Response> {
   // Synthesise the same event shape webhooks deliver, then run the shared
   // pipeline so both paths produce identical state transitions.
   const event: ProviderEvent = {
-    type: 'charge.success',
+    type: 'payment.succeeded',
     data: {
       id: verified.id,
+      transactionid: verified.id,
       reference: order.reference,
+      externalref: order.reference,
       amount: verified.amount,
       currency: verified.currency,
       paid_at: verified.paidAt ?? new Date().toISOString(),

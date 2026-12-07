@@ -4,12 +4,14 @@ import {fileURLToPath} from 'node:url';
 import express, {type Request as ExpressRequest, type Response as ExpressResponse} from 'express';
 import {createServer as createViteServer} from 'vite';
 import {GET as statusGet} from './landing/api/status.ts';
+import {GET as publicConfigGet} from './landing/api/public-config.ts';
 import {GET as plansGet} from './landing/api/plans.ts';
 import {POST as checkoutPost} from './landing/api/checkout.ts';
 import {POST as verifyPost} from './landing/api/verify.ts';
 import {GET as subscriptionGet, POST as subscriptionPost} from './landing/api/subscription.ts';
+import {POST as downloadPost} from './landing/api/download.ts';
 import {GET as contactGet, POST as contactPost} from './landing/api/contact.ts';
-import {POST as paystackWebhookPost} from './landing/api/webhooks/paystack.ts';
+import {POST as moolreWebhookPost} from './landing/api/webhooks/moolre.ts';
 import {
   GET as smsSettingsGet,
   POST as smsSettingsPost,
@@ -23,6 +25,7 @@ import {
   POST as smsScheduledPost,
 } from './landing/api/sms/run-scheduled.ts';
 import {POST as smsWebhookPost} from './landing/api/sms/webhook.ts';
+import {POST as adminDeleteTenantPost} from './landing/api/admin/delete-tenant.ts';
 import {apiError} from './landing/api/_lib/http.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -89,12 +92,13 @@ async function start(): Promise<void> {
   const app = express();
   app.set('trust proxy', true);
 
-  // Preserve raw bytes on /api/* so Paystack HMAC-SHA512 webhook signatures
+  // Preserve raw bytes on /api/* so Moolre HMAC-SHA256 webhook signatures
   // verify against the exact payload bytes while JSON routes also work cleanly.
   const apiRouter = express.Router();
   apiRouter.use(express.raw({type: '*/*', limit: '2mb'}));
 
   apiRouter.all('/status', adapt(statusGet));
+  apiRouter.all('/public-config', adapt(publicConfigGet));
   apiRouter.all('/plans', adapt(plansGet));
   apiRouter.all('/checkout', adapt(checkoutPost));
   apiRouter.all('/verify', adapt(verifyPost));
@@ -102,11 +106,12 @@ async function start(): Promise<void> {
     if (req.method.toUpperCase() === 'POST') return adapt(subscriptionPost)(req, res);
     return adapt(subscriptionGet)(req, res);
   });
+  apiRouter.all('/download', adapt(downloadPost));
   apiRouter.all('/contact', (req, res) => {
     if (req.method.toUpperCase() === 'POST') return adapt(contactPost)(req, res);
     return adapt(contactGet)(req, res);
   });
-  apiRouter.all('/webhooks/paystack', adapt(paystackWebhookPost));
+  apiRouter.all('/webhooks/moolre', adapt(moolreWebhookPost));
   apiRouter.all('/sms/settings', (req, res) => {
     const method = req.method.toUpperCase();
     if (method === 'PUT') return adapt(smsSettingsPut)(req, res);
@@ -125,6 +130,7 @@ async function start(): Promise<void> {
     return adapt(smsScheduledGet)(req, res);
   });
   apiRouter.all('/sms/webhook', adapt(smsWebhookPost));
+  apiRouter.all('/admin/delete-tenant', adapt(adminDeleteTenantPost));
   apiRouter.use((_req, res) => {
     void sendWebResponse(res, apiError(404, 'not_found', 'API endpoint not found.'));
   });

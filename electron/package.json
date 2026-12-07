@@ -1,0 +1,58 @@
+{
+  "name": "samtill-pos-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SamTill POS Windows desktop cashier terminal with built-in thermal ESC/POS printing and RJ11 cash drawer control.",
+  "author": "SamTeck Digital",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis",
+    "build:dir": "electron-builder --win --dir"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.samteckdigital.samtillpos",
+    "productName": "SamTill POS",
+    "copyright": "Copyright © 2026 SamTeck Digital",
+    "directories": {
+      "output": "../dist-electron"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "hardware.cjs",
+      "config.json",
+      {
+        "from": "../dist",
+        "to": "dist",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "../public/icon-512.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SamTill POS",
+      "artifactName": "SamTill-POS-Setup.exe"
+    }
+  }
+}

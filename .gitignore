@@ -18,3 +18,5 @@ bun.lockb
 # never be committed.
 print-spool/
 print-bridge/.bridge-token
+dist-electron/
+electron/dist/

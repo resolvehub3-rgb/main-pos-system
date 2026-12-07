@@ -16,7 +16,8 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const BASE = 'http://127.0.0.1:9210';
+const PORT = Number(process.env.PRINT_BRIDGE_PORT ?? 9210);
+const BASE = `http://127.0.0.1:${PORT}`;
 const TOKEN = process.env.PRINT_BRIDGE_TOKEN ?? 'testtoken123';
 const SPOOL = process.env.PRINT_SPOOL_DIR ?? join(process.cwd(), 'print-spool');
 const APP_ORIGIN = 'http://localhost:3000';
@@ -207,6 +208,72 @@ if (created.length === 1) {
   check('receipt text survived the round trip', text.includes('HELPER-VERIFY'));
   check('centre-align command present', text.includes('\x1b\x61\x01'));
   check('cut command present', text.includes('\x1d\x56\x42\x03'));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Cash drawer kick & real-time SSE stream                                     */
+/* -------------------------------------------------------------------------- */
+
+console.log('\nCash drawer kick & SSE');
+
+const unauthDrawer = await req('/drawer/open', {
+  method: 'POST',
+  origin: APP_ORIGIN,
+  body: { pin: 0 },
+});
+check('drawer endpoint requires token', unauthDrawer.status === 403, `status ${unauthDrawer.status}`);
+
+// Open real-time SSE connection and verify initial `ready` + live `drawer` broadcast.
+const sseController = new AbortController();
+const sseRes = await fetch(`${BASE}/events?token=${encodeURIComponent(TOKEN)}`, {
+  headers: { Origin: APP_ORIGIN },
+  signal: sseController.signal,
+});
+check('SSE stream connects with 200', sseRes.status === 200, `status ${sseRes.status}`);
+const sseReader = sseRes.body?.getReader();
+const decoder = new TextDecoder();
+let sseBuffer = '';
+
+async function readSseUntil(needle: string, timeoutMs = 3000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline && sseReader) {
+    if (sseBuffer.includes(needle)) return true;
+    const chunkPromise = sseReader.read();
+    const timeoutPromise = new Promise<{ done: true; value: undefined }>((resolve) =>
+      setTimeout(() => resolve({ done: true, value: undefined }), Math.max(50, deadline - Date.now())),
+    );
+    const { done, value } = await Promise.race([chunkPromise, timeoutPromise]);
+    if (done || !value) break;
+    sseBuffer += decoder.decode(value, { stream: true });
+    if (sseBuffer.includes(needle)) return true;
+  }
+  return sseBuffer.includes(needle);
+}
+
+check('SSE emits ready event on connect', await readSseUntil('event: ready'));
+
+const beforeDrawer = new Set(await readdir(SPOOL).catch(() => [] as string[]));
+const drawerRes = await req('/drawer/open', {
+  method: 'POST',
+  origin: APP_ORIGIN,
+  token: TOKEN,
+  body: { pin: 0 },
+});
+check('drawer open succeeds', drawerRes.status === 200 && drawerRes.json?.ok === true, `status ${drawerRes.status}`);
+check('SSE broadcasts drawer event in real time', await readSseUntil('event: drawer'));
+
+sseController.abort();
+
+const afterDrawer = await readdir(SPOOL).catch(() => [] as string[]);
+const createdDrawer = afterDrawer.filter((f) => !beforeDrawer.has(f));
+check('drawer kick wrote a spool file', createdDrawer.length === 1, `created ${createdDrawer.length}`);
+if (createdDrawer.length === 1) {
+  const drawerBytes = await readFile(join(SPOOL, createdDrawer[0]));
+  check(
+    'drawer kick matches ESC @ + ESC p 0 25 250',
+    drawerBytes.equals(Buffer.from([0x1b, 0x40, 0x1b, 0x70, 0x00, 0x19, 0xfa])),
+    `${drawerBytes.length} bytes`,
+  );
 }
 
 /* -------------------------------------------------------------------------- */

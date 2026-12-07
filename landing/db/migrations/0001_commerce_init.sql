@@ -245,10 +245,13 @@ create table public.orders (
   plan_code                text not null references public.plans (code),
   amount_minor             bigint not null check (amount_minor > 0),
   currency                 text not null default 'GHS' check (currency = 'GHS'),
-  -- Server-generated unique payment reference passed to Paystack.
+  -- Server-generated unique payment reference passed to Moolre (externalref).
   reference                text not null unique
                            check (reference ~ '^[A-Za-z0-9_-]{8,64}$'),
   status                   public.order_status not null default 'pending',
+  payment_provider         text not null default 'moolre',
+  moolre_transaction_id    text unique,
+  moolre_authorization_url text,
   paystack_customer_code   text,
   paystack_transaction_id  bigint unique,
   paystack_authorization_url text,
@@ -339,7 +342,7 @@ create table public.entitlements (
 
 comment on table public.entitlements is
   'Server-computed access window. Created/extended only by verified payments '
-  '(transaction verify or signed Paystack webhook) — never by a frontend '
+  '(transaction verify or signed Moolre webhook) — never by a frontend '
   'redirect or query parameter.';
 
 create trigger entitlements_set_updated_at
@@ -354,10 +357,10 @@ alter table public.entitlements enable row level security;
 
 
 -- -----------------------------------------------------------------------------
--- 8. webhook_events — Paystack event ingestion + deduplication
+-- 8. webhook_events — Moolre event ingestion + deduplication
 --
 -- dedupe_key is UNIQUE and is the idempotency backbone:
---   * webhook deliveries: "<event>:<provider data id>" (falls back to
+--   * webhook deliveries: "<event>:<provider event_id / tx id>" (falls back to
 --     "<event>:sha256:<raw body hash>" when the payload carries no id),
 --   * server-side verification: "verify:<order reference>".
 -- -----------------------------------------------------------------------------
@@ -366,7 +369,7 @@ create table public.webhook_events (
   id             uuid primary key default gen_random_uuid(),
   dedupe_key     text not null unique,
   event_type     text not null,
-  source         text not null check (source in ('paystack_webhook', 'transaction_verify')),
+  source         text not null check (source in ('moolre_webhook', 'paystack_webhook', 'transaction_verify')),
   status         text not null default 'received'
                  check (status in ('received', 'processed', 'failed')),
   payload        jsonb not null,

@@ -6,8 +6,9 @@ import TextField from '../components/account/TextField';
 import {COMMERCE} from '../config/commerce';
 import {accountAvailability} from '../lib/availability';
 import {requestPasswordReset} from '../lib/authFlow';
-import {getCommerceAuth, readCommerceEnv} from '../lib/commerceClient';
+import {getCommerceAuth} from '../lib/commerceClient';
 import {createAuthProvider} from '../lib/supabaseAdapter';
+import {useCommerceConfig} from '../lib/useCommerceConfig';
 
 /**
  * Password reset — step 1: request a reset link by email.
@@ -15,11 +16,20 @@ import {createAuthProvider} from '../lib/supabaseAdapter';
  */
 
 export default function ForgotPasswordPage() {
-  const availability = accountAvailability(COMMERCE, readCommerceEnv());
+  const {ready: configReady, env: commerceEnv} = useCommerceConfig();
+  const availability = accountAvailability(COMMERCE, commerceEnv);
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | undefined>(undefined);
   const [submitting, setSubmitting] = useState(false);
   const [banner, setBanner] = useState<{tone: BannerTone; message: string} | null>(null);
+
+  if (!configReady) {
+    return (
+      <AccountShell title="Reset your password" subtitle="Customer accounts">
+        <p className="text-sm text-navy-700">Loading account service…</p>
+      </AccountShell>
+    );
+  }
 
   if (!availability.available) {
     return (

@@ -8,8 +8,9 @@ All endpoints are versioned under `/api/v1`.
 - `POST /api/v1/products`: Create new product and barcode entry.
 - `POST /api/v1/shifts/open`: Open cashier shift with initial cash float.
 - `POST /api/v1/shifts/close`: Close shift with actual cash count and variance report.
-- `POST /api/v1/payments/paystack/initialize`: Initialize Paystack Mobile Money/Card payment.
-- `POST /api/v1/payments/paystack/webhook`: Cryptographically verified webhook for MoMo/card confirmation.
+- `POST /api/checkout`: Initialize Moolre Web POS Mobile Money/Card subscription payment (`/embed/link`).
+- `POST /api/verify`: Server-side Moolre transaction status verification (`/open/transact/status`).
+- `POST /api/webhooks/moolre`: Cryptographically verified webhook (`X-Moolre-Signature`) for MoMo/card confirmation.
 - `GET /api/v1/reports/dashboard`: Summary KPIs (Net Sales, Gross Profit, Orders, Low Stock).
 - `GET /api/v1/health`: Service health check for container probes.
 

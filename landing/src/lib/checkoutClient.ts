@@ -11,7 +11,7 @@
  *
  * Endpoints used:
  *   GET  /api/plans     → server-published prices (403 until PUBLISH_PRICES)
- *   POST /api/checkout  → {planCode} → Paystack hosted authorization URL
+ *   POST /api/checkout  → {planCode} → Moolre hosted authorization URL
  *   POST /api/verify    → {reference} → server-verified payment + entitlement
  *
  * PRICE RULE: the browser never sends or computes a price. It sends a plan
@@ -50,7 +50,7 @@ export type CheckoutFailureKind =
   | 'email_required'
   | 'rejected_client_price'
   | 'rate_limited'
-  | 'paystack_unavailable'
+  | 'moolre_unavailable'
   | 'not_configured'
   | 'network'
   | 'invalid_response'
@@ -104,10 +104,47 @@ export type VerifyResult =
       reference?: string;
     };
 
+export type DownloadFailureKind =
+  | 'auth_required'
+  | 'session_expired'
+  | 'email_unverified'
+  | 'account_pending_approval'
+  | 'account_rejected'
+  | 'approval_unknown'
+  | 'no_entitlement'
+  | 'wrong_product'
+  | 'inactive_status'
+  | 'not_yet_active'
+  | 'expired'
+  | 'installer_not_uploaded'
+  | 'not_configured'
+  | 'rate_limited'
+  | 'network'
+  | 'backend_unavailable'
+  | 'invalid_response';
+
+export type DownloadResult =
+  | {
+      ok: true;
+      downloadUrl: string;
+      fileName: string;
+      version: string;
+      expiresInSeconds: number | null;
+      source: 'signed_storage' | 'release_url' | string;
+    }
+  | {
+      ok: false;
+      kind: DownloadFailureKind;
+      message: string;
+      retryable: boolean;
+      retryAfterSeconds?: number;
+    };
+
 /** Convenience aliases for the failure branches the UI switches on. */
 export type PlansFailure = Extract<PlansResult, {ok: false}>;
 export type CheckoutFailure = Extract<CheckoutStartResult, {ok: false}>;
 export type VerifyFailure = Extract<VerifyResult, {ok: false}>;
+export type DownloadFailure = Extract<DownloadResult, {ok: false}>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -336,8 +373,8 @@ export function classifyCheckoutResponse(
   }
 
   if (status === 502) {
-    if (code === 'paystack_unavailable') {
-      return failure('paystack_unavailable', serverMessage, {retryable: true});
+    if (code === 'moolre_unavailable') {
+      return failure('moolre_unavailable', serverMessage, {retryable: true});
     }
     return failure('backend_unavailable', serverMessage, {retryable: true});
   }
@@ -355,7 +392,7 @@ export interface CheckoutRequestOptions {
 }
 
 /**
- * Ask the server to start a hosted Paystack checkout for a plan code.
+ * Ask the server to start a hosted Moolre checkout for a plan code.
  * Throws nothing: any network failure becomes a `network` result.
  */
 export async function startCheckout(
@@ -443,7 +480,7 @@ export function classifyVerifyResponse(
   }
 
   if (status === 402) {
-    // Paystack reported a non-success state (pending / abandoned / failed).
+    // Moolre reported a non-success state (pending / abandoned / failed).
     // Not auto-retried: the customer decides whether to check again.
     return failure('payment_pending', serverMessage, {
       retryable: false,
@@ -546,7 +583,7 @@ function defaultSleep(ms: number): Promise<void> {
  * Verify a payment, retrying only while the server says retrying can help.
  *
  * The webhook that confirms a payment can arrive a beat after the customer
- * returns from Paystack, so the first verify sometimes sees the payment still
+ * returns from Moolre, so the first verify sometimes sees the payment still
  * being recorded. This retries a few times with growing gaps and stops
  * immediately on any definitive answer (paid, failed, needs review, rate
  * limited). It never converts a failure into a success.
@@ -659,6 +696,128 @@ export async function fetchMyAccess(options: AccessRequestOptions): Promise<Acce
 }
 
 // ---------------------------------------------------------------------------
+// POST /api/download — Windows (.exe) installer download authorization
+// ---------------------------------------------------------------------------
+
+/** Map one POST /api/download response. Pure; unit-tested. */
+export function classifyDownloadResponse(
+  status: number,
+  body: unknown,
+  retryAfterSeconds?: number,
+): DownloadResult {
+  const record = isRecord(body) ? body : {};
+  const code = typeof record.error === 'string' ? record.error : '';
+  const serverMessage = typeof record.message === 'string' ? record.message : '';
+
+  if (status === 200) {
+    const downloadUrl = typeof record.downloadUrl === 'string' ? record.downloadUrl : '';
+    const fileName = typeof record.fileName === 'string' ? record.fileName : 'SamTill-POS-Setup.exe';
+    const version = typeof record.version === 'string' ? record.version : '1.0.0';
+    const expiresInSeconds =
+      typeof record.expiresInSeconds === 'number' ? record.expiresInSeconds : null;
+    const source = typeof record.source === 'string' ? record.source : 'signed_storage';
+
+    if (downloadUrl === '') {
+      return failure('invalid_response', 'The download service did not return an installer URL.', {
+        retryable: true,
+      });
+    }
+
+    return {ok: true, downloadUrl, fileName, version, expiresInSeconds, source};
+  }
+
+  if (status === 401) {
+    const kind = code === 'invalid_session' ? 'session_expired' : 'auth_required';
+    return failure(
+      kind,
+      serverMessage ||
+        (kind === 'session_expired'
+          ? 'Your session has expired. Sign in again to download SamTill POS.'
+          : 'Sign in with your SamTill account to download the Windows (.exe) installer.'),
+    );
+  }
+
+  if (status === 403) {
+    switch (code) {
+      case 'email_unverified':
+      case 'account_pending_approval':
+      case 'account_rejected':
+      case 'approval_unknown':
+      case 'no_entitlement':
+      case 'wrong_product':
+      case 'inactive_status':
+      case 'not_yet_active':
+      case 'expired':
+        return failure(code, serverMessage || 'Your account does not currently have installer access.');
+      default:
+        return failure(
+          'no_entitlement',
+          serverMessage || 'Your account does not currently have installer access.',
+        );
+    }
+  }
+
+  if (status === 429) {
+    return failure('rate_limited', serverMessage || 'Too many download attempts. Please wait.', {
+      retryable: true,
+      ...(retryAfterSeconds !== undefined ? {retryAfterSeconds} : {}),
+    });
+  }
+
+  if (status === 503) {
+    if (code === 'installer_not_uploaded') {
+      return failure(
+        'installer_not_uploaded',
+        serverMessage ||
+          'The Windows (.exe) installer package is not uploaded to storage yet. Meanwhile, you can use the Web/PWA workspace.',
+        {retryable: false},
+      );
+    }
+    return failure(
+      'not_configured',
+      serverMessage || 'The installer download service is not configured on this deployment yet.',
+      {retryable: false},
+    );
+  }
+
+  return failure('backend_unavailable', serverMessage || 'Could not start the installer download.', {
+    retryable: true,
+  });
+}
+
+export interface DownloadRequestOptions {
+  apiBase?: string;
+  accessToken: string;
+  fetchImpl?: typeof fetch;
+}
+
+export async function requestInstallerDownload(
+  options: DownloadRequestOptions,
+): Promise<DownloadResult> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const url = `${(options.apiBase ?? '').replace(/\/+$/, '')}/api/download`;
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'POST',
+      headers: {authorization: `Bearer ${options.accessToken}`},
+      cache: 'no-store',
+    });
+  } catch {
+    return failure('network', 'Could not reach the download service. Check your connection.', {
+      retryable: true,
+    });
+  }
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  return classifyDownloadResponse(response.status, body, retryHeader(response.headers));
+}
+
+// ---------------------------------------------------------------------------
 // Display helpers
 // ---------------------------------------------------------------------------
 
@@ -687,7 +846,7 @@ export function checkoutFailureMessage(kind: CheckoutFailureKind): string {
   switch (kind) {
     case 'checkout_disabled':
       return 'Online checkout is not open yet. Please enquire to purchase.';
-    case 'paystack_unavailable':
+    case 'moolre_unavailable':
       return 'The payment provider is unavailable right now. Please try again shortly.';
     case 'rate_limited':
       return 'Too many attempts. Please wait a moment and try again.';
