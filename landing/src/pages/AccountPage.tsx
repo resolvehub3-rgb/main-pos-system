@@ -28,6 +28,13 @@ import {navigateTo} from '../lib/navigation';
 import {createAuthProvider} from '../lib/supabaseAdapter';
 import {useAccountSession} from '../lib/useAccountSession';
 import {useCommerceConfig} from '../lib/useCommerceConfig';
+import {
+  MOBILE_PLATFORMS,
+  useDeviceCategory,
+  usePwaInstallStatus,
+  useUserOs,
+} from '../components/SmartInstallButton';
+import {getOsDisplayName, promptInstall} from '../../../src/lib/pwa';
 
 /**
  * Signed-in customer account screen: identity, email-verification status,
@@ -49,6 +56,10 @@ export default function AccountPage() {
   const availability = accountAvailability(COMMERCE, commerceEnv);
   const checkout = checkoutAvailability(COMMERCE, commerceEnv);
   const {loading, account, session, signOut} = useAccountSession();
+  const device = useDeviceCategory();
+  const os = useUserOs();
+  const isWindows = os === 'windows';
+  const pwaStatus = usePwaInstallStatus();
   const [banner, setBanner] = useState<{tone: BannerTone; message: string} | null>(null);
   const [resending, setResending] = useState(false);
   const [access, setAccess] = useState<AccessResult | null>(null);
@@ -192,7 +203,7 @@ export default function AccountPage() {
   }
 
   async function handleDownloadWindowsExe() {
-    if (!accessToken || downloadingExe) return;
+    if (!isWindows || !accessToken || downloadingExe) return;
     setDownloadingExe(true);
     setDownloadState(null);
     const result = await requestInstallerDownload({apiBase, accessToken});
@@ -479,99 +490,143 @@ export default function AccountPage() {
         </div>
       )}
 
-      <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50/60 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-navy-900">
-            SamTillPOS.exe — Windows Desktop Installer
-          </h2>
-          <span className="inline-flex items-center rounded-full bg-navy-900 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-white">
-            Cashier Counter PC
-          </span>
-        </div>
-        <p className="mt-1.5 text-sm leading-relaxed text-navy-700">
-          Install this on your Windows counter computer. USB/LAN thermal receipt printing, RJ11
-          cash drawer kick, and dual customer display are built right in — no{' '}
-          <span className="font-mono text-xs">print-bridge</span> command or Node.js setup needed.
-        </p>
+      {(() => {
+        const windowsExeCard = (
+          <div key="exe" className="mt-6 rounded-xl border border-amber-200 bg-amber-50/60 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-navy-900">
+                SamTillPOS.exe — Windows Desktop Installer
+              </h2>
+              <span className="text-xs font-semibold text-amber-800">
+                {isWindows ? 'Recommended for this PC' : 'Windows Counter PC Only'}
+              </span>
+            </div>
+            <p className="mt-1.5 text-sm leading-relaxed text-navy-700">
+              {isWindows
+                ? 'Install this on your Windows counter computer. USB/LAN thermal receipt printing, RJ11 cash drawer kick, and dual customer display are built right in — no print-bridge command or Node.js setup needed.'
+                : `SamTillPOS.exe requires a Windows 10/11 counter PC (detected: ${getOsDisplayName(os)}). Sign in on your shop Windows computer to download and install it.`}
+            </p>
 
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => void handleDownloadWindowsExe()}
-            disabled={downloadingExe || !emailConfirmed}
-            className="inline-flex items-center justify-center rounded-full bg-amber-700 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-amber-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
-          >
-            {downloadingExe ? 'Preparing download…' : 'Download SamTillPOS.exe'}
-          </button>
-          {!emailConfirmed && (
-            <span className="text-xs font-medium text-amber-800">
-              Confirm your email address above to unlock the installer download.
-            </span>
-          )}
-        </div>
-
-        {downloadState && (
-          <div
-            role="status"
-            className={`mt-4 rounded-lg border px-4 py-3 text-xs leading-relaxed ${
-              downloadState.ok
-                ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                : 'border-amber-300 bg-white text-amber-900'
-            }`}
-          >
-            {downloadState.ok ? (
-              <div className="space-y-1.5">
-                <p className="font-bold">
-                  Download ready: {downloadState.fileName} (v{downloadState.version})
-                </p>
-                <p>
-                  If your download did not start automatically,{' '}
-                  <a
-                    href={downloadState.downloadUrl}
-                    download={downloadState.fileName}
-                    rel="noopener noreferrer"
-                    className="font-bold underline"
-                  >
-                    click here to save SamTill-POS-Setup.exe
-                  </a>
-                  .
-                </p>
+            {isWindows ? (
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadWindowsExe()}
+                  disabled={downloadingExe || !emailConfirmed}
+                  className="inline-flex items-center justify-center rounded-full bg-amber-700 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-amber-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
+                >
+                  {downloadingExe ? 'Preparing download…' : 'Download SamTillPOS.exe'}
+                </button>
+                {!emailConfirmed && (
+                  <span className="text-xs font-medium text-amber-800">
+                    Confirm your email address above to unlock the installer download.
+                  </span>
+                )}
               </div>
             ) : (
-              <p className="font-medium">{downloadState.message}</p>
+              <p className="mt-4 rounded-lg border border-amber-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-amber-900">
+                Windows PC Required — the .exe download button is hidden on {getOsDisplayName(os)} to avoid confusion.
+              </p>
+            )}
+
+            {isWindows && downloadState && (
+              <div
+                role="status"
+                className={`mt-4 rounded-lg border px-4 py-3 text-xs leading-relaxed ${
+                  downloadState.ok
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                    : 'border-amber-300 bg-white text-amber-900'
+                }`}
+              >
+                {downloadState.ok ? (
+                  <div className="space-y-1.5">
+                    <p className="font-bold">
+                      Download ready: {downloadState.fileName} (v{downloadState.version})
+                    </p>
+                    <p>
+                      If your download did not start automatically,{' '}
+                      <a
+                        href={downloadState.downloadUrl}
+                        download={downloadState.fileName}
+                        rel="noopener noreferrer"
+                        className="font-bold underline"
+                      >
+                        click here to save SamTill-POS-Setup.exe
+                      </a>
+                      .
+                    </p>
+                  </div>
+                ) : (
+                  <p className="font-medium">{downloadState.message}</p>
+                )}
+              </div>
             )}
           </div>
-        )}
-      </div>
+        );
 
-      <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold text-navy-900">
-            Mobile &amp; Web App (PWA) — Owners &amp; Super-Admins
-          </h2>
-          <span className="inline-flex items-center rounded-full bg-slate-200 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-slate-800">
-            Phone / Tablet / Browser
-          </span>
-        </div>
-        <p className="mt-1.5 text-sm text-navy-700">
-          Shop Owners and Super-Admins can launch or install the PWA directly on Android, iPhone, or
-          any laptop to update products, manage staff, and monitor live sales from anywhere.
-        </p>
-        <div className="mt-3 flex flex-wrap gap-3">
-          <a
-            href={SITE.webAppUrl}
-            className="inline-flex rounded-full bg-navy-900 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-navy-800"
-          >
-            Open Owner / Admin PWA →
-          </a>
-          <a
-            href="#/download"
-            className="inline-flex rounded-full border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-navy-800 transition-colors hover:border-navy-400"
-          >
-            Mobile Install Guide
-          </a>
-        </div>
-      </div>
+        const mobilePwaCard = (
+          <div key="pwa" className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-navy-900">
+                Mobile App (PWA) — Owners &amp; Super-Admins
+              </h2>
+              <span className="text-xs font-semibold text-slate-600">
+                Mobile Devices Only (Android / iPhone)
+              </span>
+            </div>
+            <p className="mt-1.5 text-sm text-navy-700">
+              {device === 'mobile'
+                ? 'Install the SamTill Mobile App on your phone or tablet to update products, manage staff, and monitor live sales from anywhere.'
+                : isWindows
+                  ? 'The installable PWA app is designed for mobile phones and tablets. On this Windows PC, download SamTillPOS.exe above or open the web workspace.'
+                  : 'The installable PWA app is designed for mobile phones and tablets. On this computer, open the web workspace or follow the phone install steps below.'}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-3">
+              {device === 'mobile' && pwaStatus === 'installable' && (
+                <button
+                  type="button"
+                  onClick={() => void promptInstall()}
+                  className="inline-flex rounded-full bg-amber-700 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-amber-800"
+                >
+                  Install Mobile App
+                </button>
+              )}
+              <a
+                href={SITE.webAppUrl}
+                className="inline-flex rounded-full bg-navy-900 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-navy-800"
+              >
+                Open Owner / Admin Workspace →
+              </a>
+              <a
+                href="#/download"
+                className="inline-flex rounded-full border border-slate-300 bg-white px-5 py-2.5 text-sm font-bold text-navy-800 transition-colors hover:border-navy-400"
+              >
+                Mobile Install Guide
+              </a>
+            </div>
+
+            <div className="mt-4 grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-2">
+              {MOBILE_PLATFORMS.map((platform) => (
+                <div key={platform.id} className="rounded-lg border border-slate-200 bg-white p-3.5">
+                  <p className="text-xs font-extrabold text-navy-900">{platform.title}</p>
+                  <ol className="mt-2 space-y-1.5 text-xs text-slate-600">
+                    {platform.steps.map((step, index) => (
+                      <li key={step} className="flex items-start gap-2">
+                        <span className="font-bold text-amber-700">{index + 1}.</span>
+                        <span className="leading-relaxed">{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+
+        return !isWindows
+          ? [mobilePwaCard, windowsExeCard]
+          : [windowsExeCard, mobilePwaCard];
+      })()}
 
       <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-5">
         <h2 className="text-sm font-bold text-navy-900">Request setup</h2>

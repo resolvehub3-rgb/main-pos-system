@@ -5,50 +5,48 @@ import {
   Copy,
   Download,
   HelpCircle,
-  LayoutGrid,
-  Monitor,
   Smartphone,
   X,
 } from 'lucide-react';
 import { canPromptInstall, isStandalone, onInstallAvailable, promptInstall } from '../lib/pwa';
 import {
-  PLATFORM_INSTALL_GUIDES,
+  MOBILE_INSTALL_GUIDES,
+  detectDeviceCategory,
   detectInstallPlatform,
   type InstallPlatformId,
 } from '../lib/pwaInstall';
 
-function PlatformTabIcon({ id }: { id: InstallPlatformId }) {
-  switch (id) {
-    case 'chrome-windows':
-      return <Monitor className="w-3.5 h-3.5 shrink-0" />;
-    case 'edge-windows':
-      return <LayoutGrid className="w-3.5 h-3.5 shrink-0" />;
-    case 'chrome-android':
-      return <Smartphone className="w-3.5 h-3.5 shrink-0" />;
-    case 'safari-ios':
-      return <Compass className="w-3.5 h-3.5 shrink-0" />;
-  }
+function MobilePlatformIcon({ id }: { id: InstallPlatformId }) {
+  return id === 'safari-ios' ? (
+    <Compass className="w-3.5 h-3.5 shrink-0" />
+  ) : (
+    <Smartphone className="w-3.5 h-3.5 shrink-0" />
+  );
 }
 
 /**
  * "Install SamTill" entry point inside the POS workspace header.
  *
- * Honest behaviour (no fake buttons):
- *  - Chromium browsers (Chrome, Edge) fire `beforeinstallprompt` when the
- *    app is genuinely installable → the button triggers the REAL browser
- *    install dialog.
- *  - Browsers without an install prompt (iOS Safari, Firefox, iframe/older
- *    versions) → the button opens a polished installation guide modal with
- *    accurate per-platform steps.
+ * Mobile-only PWA behaviour:
+ *  - On desktop browsers, renders nothing (desktop counters use SamTillPOS.exe).
+ *  - On mobile devices (Android / iPhone / iPad), triggers the native install
+ *    prompt when available or opens a mobile installation guide modal.
  *  - Already running installed (standalone) → renders nothing.
  */
 export const InstallApp: React.FC = () => {
   const [installed] = useState<boolean>(() => isStandalone());
+  const [isMobile] = useState<boolean>(() =>
+    typeof navigator !== 'undefined'
+      ? detectDeviceCategory(navigator.userAgent, navigator.maxTouchPoints ?? 0) === 'mobile'
+      : false,
+  );
   const [installable, setInstallable] = useState<boolean>(() => canPromptInstall());
   const [showHelp, setShowHelp] = useState<boolean>(false);
-  const detectedPlatform: InstallPlatformId =
-    typeof navigator !== 'undefined' ? detectInstallPlatform(navigator.userAgent) : 'chrome-windows';
-  const [selectedPlatform, setSelectedPlatform] = useState<InstallPlatformId>(detectedPlatform);
+  const detectedPlatform =
+    typeof navigator !== 'undefined' ? detectInstallPlatform(navigator.userAgent) : 'chrome-android';
+  const initialMobilePlatform: InstallPlatformId =
+    detectedPlatform === 'safari-ios' ? 'safari-ios' : 'chrome-android';
+  const [selectedPlatform, setSelectedPlatform] = useState<InstallPlatformId>(initialMobilePlatform);
   const [iconFailed, setIconFailed] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
 
@@ -70,7 +68,7 @@ export const InstallApp: React.FC = () => {
     };
   }, [showHelp]);
 
-  if (installed) return null;
+  if (installed || !isMobile) return null;
 
   const handleInstall = async () => {
     if (!installable) {
@@ -96,15 +94,15 @@ export const InstallApp: React.FC = () => {
   };
 
   const activeGuide =
-    PLATFORM_INSTALL_GUIDES.find((g) => g.id === selectedPlatform) ?? PLATFORM_INSTALL_GUIDES[0];
+    MOBILE_INSTALL_GUIDES.find((g) => g.id === selectedPlatform) ?? MOBILE_INSTALL_GUIDES[0];
   const detectedGuide =
-    PLATFORM_INSTALL_GUIDES.find((g) => g.id === detectedPlatform) ?? PLATFORM_INSTALL_GUIDES[0];
+    MOBILE_INSTALL_GUIDES.find((g) => g.id === initialMobilePlatform) ?? MOBILE_INSTALL_GUIDES[0];
 
   return (
     <>
       <button
         onClick={handleInstall}
-        title={installable ? 'Install SamTill on this device' : 'How to install SamTill'}
+        title={installable ? 'Install SamTill Mobile App' : 'How to install SamTill on mobile'}
         className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#F28C28]/15 text-[#F28C28] border border-[#F28C28]/40 hover:bg-[#F28C28]/25 transition cursor-pointer whitespace-nowrap shrink-0"
       >
         {installable ? <Download className="w-3.5 h-3.5" /> : <HelpCircle className="w-3.5 h-3.5" />}
@@ -120,7 +118,7 @@ export const InstallApp: React.FC = () => {
           onClick={() => setShowHelp(false)}
         >
           <div
-            className="modal-panel-in bg-white text-slate-900 rounded-2xl shadow-2xl ring-1 ring-black/15 max-w-xl w-full max-h-[92vh] overflow-y-auto"
+            className="modal-panel-in bg-white text-slate-900 rounded-2xl shadow-2xl ring-1 ring-black/15 max-w-lg w-full max-h-[92vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Brand Header */}
@@ -145,12 +143,12 @@ export const InstallApp: React.FC = () => {
                     )}
                   </div>
                   <div>
-                    <p className="text-xs font-semibold text-[#F28C28]">SamTill POS</p>
+                    <p className="text-xs font-semibold text-[#F28C28]">SamTill Mobile App (PWA)</p>
                     <h2
                       id="install-app-modal-title"
                       className="text-lg sm:text-xl font-extrabold tracking-tight text-white"
                     >
-                      Install SamTill on this device
+                      Install SamTill on your phone
                     </h2>
                   </div>
                 </div>
@@ -169,20 +167,20 @@ export const InstallApp: React.FC = () => {
             <div className="px-6 py-5 sm:px-7 sm:py-6">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <p className="text-sm text-slate-600">
-                  Run SamTill in its own standalone window with a taskbar or home screen icon.
+                  Add SamTill to your home screen to manage stock and monitor sales cleanly.
                 </p>
                 <span className="text-xs text-slate-500">
-                  Detected: <strong className="font-semibold text-[#0B1F3A]">{detectedGuide.shortLabel}</strong>
+                  Detected: <strong className="font-semibold text-[#0B1F3A]">{detectedGuide.osName}</strong>
                 </span>
               </div>
 
-              {/* Platform Switcher */}
+              {/* Mobile Platform Switcher */}
               <div
                 role="tablist"
-                aria-label="Select platform installation instructions"
-                className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1"
+                aria-label="Select mobile platform installation instructions"
+                className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
               >
-                {PLATFORM_INSTALL_GUIDES.map((guide) => {
+                {MOBILE_INSTALL_GUIDES.map((guide) => {
                   const active = guide.id === selectedPlatform;
                   return (
                     <button
@@ -192,22 +190,14 @@ export const InstallApp: React.FC = () => {
                       aria-selected={active}
                       aria-label={guide.label}
                       onClick={() => setSelectedPlatform(guide.id)}
-                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition whitespace-nowrap cursor-pointer ${
                         active
                           ? 'bg-white text-[#0B1F3A] shadow-sm'
                           : 'text-slate-600 hover:text-[#0B1F3A]'
                       }`}
                     >
-                      <PlatformTabIcon id={guide.id} />
-                      <span className="truncate">
-                        {guide.id === 'chrome-windows'
-                          ? 'Chrome · Win'
-                          : guide.id === 'edge-windows'
-                            ? 'Edge · Win'
-                            : guide.id === 'chrome-android'
-                              ? 'Android'
-                              : 'iPhone / iPad'}
-                      </span>
+                      <MobilePlatformIcon id={guide.id} />
+                      <span>{guide.id === 'chrome-android' ? 'Android Chrome' : 'iPhone / iPad'}</span>
                     </button>
                   );
                 })}
@@ -229,11 +219,11 @@ export const InstallApp: React.FC = () => {
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500">
-                <span>No browser tabs</span>
+                <span>Full-screen mobile app</span>
                 <span aria-hidden="true">·</span>
-                <span>Works identically to web POS</span>
+                <span>Home screen icon</span>
                 <span aria-hidden="true">·</span>
-                <span>Sign in required each session</span>
+                <span>Live cloud sync</span>
               </div>
             </div>
 

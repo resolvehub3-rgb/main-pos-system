@@ -104,7 +104,7 @@ export default function RegisterPage() {
         setValues(EMPTY);
         setBanner({
           tone: 'info',
-          message: `${result.message} After confirming your email, you can continue straight to checkout.`,
+          message: `${result.message} After confirming your email and approval, you can sign in to download SamTillPOS.exe or manage your 6-Month Subscription.`,
         });
         return;
       case 'signed_in':
@@ -123,12 +123,22 @@ export default function RegisterPage() {
   return (
     <AccountShell
       title="Create your SamTill account"
-      subtitle="Register to manage your SamTill POS 6-Month Subscription and billing."
+      subtitle={
+        nextParam === 'checkout'
+          ? 'Register to activate your SamTill POS 6-Month Subscription.'
+          : 'Register to download SamTillPOS.exe for Windows and manage your 6-Month Subscription.'
+      }
       footer={
         <p>
           Already registered?{' '}
           <a
-            href={nextParam === 'checkout' ? loginHref('/checkout') : '#/login'}
+            href={
+              nextParam === 'checkout'
+                ? loginHref('/checkout')
+                : nextParam === 'account'
+                  ? loginHref('/account')
+                  : '#/login'
+            }
             className="font-bold text-amber-700 underline-offset-4 hover:underline"
           >
             Sign in →
@@ -171,14 +181,18 @@ export default function RegisterPage() {
         />
         <TextField
           id="register-phone"
-          label="Phone number (optional)"
+          label="Owner phone number (for SMS alerts)"
           type="tel"
           autoComplete="tel"
-          placeholder="024 123 4567"
+          required
+          placeholder="024 123 4567 or +233 24 123 4567"
           value={values.phone}
           onChange={set('phone')}
           error={errors.phone}
         />
+        <p className="mt-1.5 text-xs text-slate-500">
+          Required. Used automatically for your SamTill POS SMS sales and shift-closing alerts.
+        </p>
 
         <button
           type="submit"

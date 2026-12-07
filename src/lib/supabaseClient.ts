@@ -22,6 +22,7 @@ import type {
 } from '../types/index.ts';
 import { canManageCategories, canViewStockBook, canAdjustStock, canManageStoreProfile } from './permissions.ts';
 import { findBarcodeConflict, sanitizeBarcodeInput } from './barcode.ts';
+import { normalizeGhanaPhone } from './smsReporting.ts';
 import {
   weightedAverageOnReceipt,
   effectiveUnitCost,
@@ -65,15 +66,28 @@ import {
 } from './mirrorRows.ts';
 import { applyRealtimeRow } from './realtimeRows.ts';
 import {
+  REMOTE_USER_COLUMNS,
   signInWithSupabase,
   signOutSupabase,
   resolveAuthUser,
   signUpAndProvisionShop,
   ensureOwnerShop,
   provisionStaffWithSupabase,
+  setCashierPinWithSupabase,
+  verifyCashierPinWithSupabase,
   type SupabaseAuthClient,
   type StaffProvisionResult,
 } from './authProvider.ts';
+import {
+  attemptsLeftMessage,
+  hashPin,
+  isValidCashierPin,
+  lockoutMessage,
+  lockoutState,
+  PIN_LOCKOUT_MS,
+  PIN_MAX_ATTEMPTS,
+  verifyPin,
+} from './pinAuth.ts';
 
 // Environment variables for real Supabase deployment.
 //
@@ -2245,11 +2259,13 @@ class DatabaseService {
         const meta = signedIn.user.user_metadata;
         const shopName = typeof meta?.shop_name === 'string' ? meta.shop_name : '';
         if (shopName) {
+          const rawMetaPhone = typeof meta?.phone === 'string' ? meta.phone.trim() : '';
+          const phoneCheck = rawMetaPhone ? normalizeGhanaPhone(rawMetaPhone) : null;
           const provisioned = await ensureOwnerShop(client, {
             shopName,
             shopAddress: typeof meta?.shop_address === 'string' ? meta.shop_address : undefined,
             fullName: typeof meta?.full_name === 'string' ? meta.full_name : signedIn.user.email ?? '',
-            phone: typeof meta?.phone === 'string' ? meta.phone : '',
+            phone: phoneCheck?.ok ? phoneCheck.e164 : rawMetaPhone,
           });
           if (provisioned.ok) {
             resolved = await resolveAuthUser(client, signedIn.user);
@@ -2313,6 +2329,171 @@ class DatabaseService {
       return { success: false, message: 'Incorrect password. Please verify and try again.' };
     }
 
+    this.setCurrentUser(user);
+    return { success: true, user };
+  }
+
+  /**
+   * Assign or reset a cashier's 5-digit POS login PIN.
+   *
+   * Security rules:
+   *  - Only applies to accounts with `role === 'cashier'`.
+   *  - Only a shop owner (for their own shop) or super admin may assign a PIN.
+   *  - Plaintext PIN is never stored or mirrored; locally we keep a salted
+   *    PBKDF2-SHA256 hash (`pin_hash`) for offline outages, and online we store
+   *    a bcrypt hash in `public.cashier_pins` via `set_cashier_pin`.
+   */
+  public async setCashierPin(
+    userId: string,
+    pin: string
+  ): Promise<{ ok: boolean; message?: string; syncedRemote?: boolean }> {
+    const cleanPin = pin.trim();
+    if (!isValidCashierPin(cleanPin)) {
+      return { ok: false, message: 'Cashier PIN must be an exact 5-digit number.' };
+    }
+
+    const user = this.users.find((u) => u.id === userId);
+    if (!user) {
+      return { ok: false, message: 'Cashier account not found.' };
+    }
+    if (user.role !== 'cashier') {
+      return { ok: false, message: 'A till PIN code can only be assigned to cashier accounts.' };
+    }
+    if (
+      this.currentUser &&
+      this.currentUser.role !== 'super_admin' &&
+      (this.currentUser.role !== 'shop_owner' ||
+        (user.tenant_id && this.currentUser.tenant_id !== user.tenant_id))
+    ) {
+      return { ok: false, message: 'Only the shop owner can set or reset a cashier PIN.' };
+    }
+
+    const localHash = await hashPin(cleanPin);
+    user.pin_hash = localHash;
+    delete user.pin;
+    user.pin_failed_count = 0;
+    user.pin_locked_until = undefined;
+    this.saveState();
+    this.notify();
+
+    if (this.supabaseClient && user.tenant_id) {
+      const remote = await setCashierPinWithSupabase(
+        this.supabaseClient as SupabaseAuthClient,
+        {
+          tenantId: toUuid(user.tenant_id),
+          userId: toUuid(user.id),
+          pin: cleanPin,
+        }
+      );
+      if (!remote.ok && !remote.retryLater) {
+        return { ok: false, message: remote.message };
+      }
+      return { ok: true, syncedRemote: remote.ok };
+    }
+
+    return { ok: true, syncedRemote: false };
+  }
+
+  /**
+   * Sign a cashier into the Cashier POS interface using their 5-digit PIN.
+   *
+   * Strictly restricted to `role === 'cashier'` accounts — owners and super
+   * admins must authenticate with email and password.
+   *
+   * Online: verifies against `verify_cashier_pin` RPC (bcrypt + server-side
+   * 5-attempt lockout). Offline / no-remote-PIN: falls back to the device's
+   * salted PBKDF2-SHA256 hash (`pin_hash`) with the same lockout policy.
+   */
+  public async loginWithPin(
+    cashierId: string,
+    pin: string
+  ): Promise<{ success: boolean; user?: UserAccount; message?: string }> {
+    const cleanPin = pin.trim();
+    if (!isValidCashierPin(cleanPin)) {
+      return { success: false, message: 'Enter your 5-digit cashier PIN.' };
+    }
+
+    const user = this.users.find((u) => u.id === cashierId);
+    if (!user) {
+      return { success: false, message: 'Select a cashier account to sign in.' };
+    }
+    if (user.role !== 'cashier') {
+      return {
+        success: false,
+        message: 'PIN login is for cashiers only. Shop owners and admins must sign in with email and password.',
+      };
+    }
+    if (!user.is_active) {
+      return {
+        success: false,
+        message: 'This cashier account has been deactivated. Please contact your shop owner.',
+      };
+    }
+
+    if (this.supabaseClient && user.tenant_id) {
+      const remote = await verifyCashierPinWithSupabase(
+        this.supabaseClient as SupabaseAuthClient,
+        {
+          tenantId: toUuid(user.tenant_id),
+          userId: toUuid(user.id),
+          pin: cleanPin,
+        }
+      );
+
+      if (remote.status === 'ok') {
+        user.full_name = remote.user.full_name || user.full_name;
+        user.shop_name = remote.user.shop_name || user.shop_name;
+        user.is_active = remote.user.is_active;
+        user.pin_failed_count = 0;
+        user.pin_locked_until = undefined;
+        // Cache a device-local PBKDF2 hash so this cashier can still open the
+        // till on this device during an offline outage. Never synced remotely.
+        if (!user.pin_hash) {
+          user.pin_hash = await hashPin(cleanPin).catch(() => user.pin_hash);
+        }
+        this.setCurrentUser(user);
+        return { success: true, user };
+      }
+
+      if (remote.status === 'invalid' || remote.status === 'locked' || remote.status === 'inactive') {
+        return { success: false, message: remote.message };
+      }
+      // 'no_pin' | 'no_user' | 'unavailable' -> fall through to device-local hash.
+    }
+
+    const lock = lockoutState(user.pin_failed_count ?? 0, user.pin_locked_until);
+    if (lock.locked) {
+      return { success: false, message: lockoutMessage(lock.remainingMs) };
+    }
+
+    if (!user.pin_hash) {
+      return {
+        success: false,
+        message:
+          'No cashier PIN is set on this device yet. Connect to the internet or ask your shop owner to generate a 5-digit PIN.',
+      };
+    }
+
+    const matched = await verifyPin(cleanPin, user.pin_hash);
+    if (!matched) {
+      const priorExpired = Boolean(user.pin_locked_until);
+      const nextFailed = (priorExpired ? 0 : user.pin_failed_count ?? 0) + 1;
+      if (nextFailed >= PIN_MAX_ATTEMPTS) {
+        user.pin_failed_count = nextFailed;
+        user.pin_locked_until = new Date(Date.now() + PIN_LOCKOUT_MS).toISOString();
+        this.saveState();
+        this.notify();
+        return { success: false, message: lockoutMessage(PIN_LOCKOUT_MS) };
+      }
+      user.pin_failed_count = nextFailed;
+      user.pin_locked_until = undefined;
+      this.saveState();
+      this.notify();
+      return { success: false, message: attemptsLeftMessage(PIN_MAX_ATTEMPTS - nextFailed) };
+    }
+
+    user.pin_failed_count = 0;
+    user.pin_locked_until = undefined;
     this.setCurrentUser(user);
     return { success: true, user };
   }
@@ -2427,6 +2608,10 @@ class DatabaseService {
         this.branches.push(...branches);
       }
     }
+
+    await this.adoptRows('the staff roster', this.users, adoptUser, () =>
+      client.from('users').select(REMOTE_USER_COLUMNS).eq('tenant_id', tenantId)
+    );
   }
 
   /**
@@ -2598,6 +2783,10 @@ class DatabaseService {
       return { success: false, message: 'An account with this email address already exists. Please log in.' };
     }
 
+    const rawPhone = data.phone.trim();
+    const phoneCheck = rawPhone ? normalizeGhanaPhone(rawPhone) : null;
+    const normalizedPhone = phoneCheck?.ok ? phoneCheck.e164 : rawPhone;
+
     const requestedRole: UserRole = data.role || 'shop_owner';
     const assignedRole: UserRole = requestedRole === 'super_admin' ? 'shop_owner' : requestedRole;
     let tenantId = data.tenant_id;
@@ -2615,7 +2804,7 @@ class DatabaseService {
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, '-')
             .replace(/^-|-$/g, '') || 'new-shop',
-        phone: data.phone,
+        phone: normalizedPhone,
         email: data.email,
         address: data.shop_address || 'Greater Accra, Ghana',
         currency: 'GHS',
@@ -2643,10 +2832,10 @@ class DatabaseService {
       id: `user-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       full_name: data.full_name.trim(),
       email: cleanEmail,
-      phone: data.phone.trim(),
+      phone: normalizedPhone,
       role: assignedRole,
       password: data.password || 'password123',
-      pin: data.pin || '1234',
+      ...(data.pin ? { pin: data.pin } : {}),
       tenant_id: tenantId,
       shop_name: shopName,
       is_active: true,
@@ -2697,13 +2886,17 @@ class DatabaseService {
       return { success: false, message: 'An account with this email address already exists. Please log in.' };
     }
 
+    const rawPhone = data.phone.trim();
+    const phoneCheck = rawPhone ? normalizeGhanaPhone(rawPhone) : null;
+    const normalizedPhone = phoneCheck?.ok ? phoneCheck.e164 : rawPhone;
+
     const provisioned = await signUpAndProvisionShop(client as SupabaseAuthClient, {
       email: cleanEmail,
       password: data.password,
       shopName: data.shop_name,
       shopAddress: data.shop_address,
       fullName: data.full_name.trim(),
-      phone: data.phone.trim(),
+      phone: normalizedPhone,
     });
 
     if (!provisioned.ok) {
@@ -2725,7 +2918,7 @@ class DatabaseService {
         id: tenantId,
         name: tenantName,
         slug: tenantName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'new-shop',
-        phone: data.phone,
+        phone: normalizedPhone,
         email: cleanEmail,
         address: data.shop_address || 'Greater Accra, Ghana',
         currency: 'GHS',
@@ -2739,7 +2932,7 @@ class DatabaseService {
       id: provisioned.authUser.id,
       full_name: data.full_name.trim(),
       email: cleanEmail,
-      phone: data.phone.trim(),
+      phone: normalizedPhone,
       role: 'shop_owner',
       tenant_id: tenantId,
       shop_name: tenantName,

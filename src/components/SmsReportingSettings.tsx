@@ -27,6 +27,7 @@ interface SmsReportingSettingsProps {
   tenantId: string;
   businessName: string;
   initialTimezone?: string;
+  ownerPhone?: string;
 }
 
 const TIMEZONE_OPTIONS = [
@@ -64,13 +65,19 @@ export const SmsReportingSettings: React.FC<SmsReportingSettingsProps> = ({
   tenantId,
   businessName,
   initialTimezone,
+  ownerPhone,
 }) => {
+  const ownerPhoneCheck = ownerPhone ? normalizeGhanaPhone(ownerPhone) : null;
+  const defaultOwnerPhone = ownerPhoneCheck?.ok
+    ? ownerPhoneCheck.e164
+    : (ownerPhone ?? '').trim();
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [refreshingLogs, setRefreshingLogs] = useState(false);
 
-  const [recipientPhone, setRecipientPhone] = useState('');
+  const [recipientPhone, setRecipientPhone] = useState(defaultOwnerPhone);
   const [shiftEnabled, setShiftEnabled] = useState(false);
   const [dailyEnabled, setDailyEnabled] = useState(false);
   const [monthlyEnabled, setMonthlyEnabled] = useState(false);
@@ -99,7 +106,7 @@ export const SmsReportingSettings: React.FC<SmsReportingSettingsProps> = ({
           }),
         ]);
 
-        setRecipientPhone(settings.recipient_phone || '');
+        setRecipientPhone(settings.recipient_phone || defaultOwnerPhone);
         setShiftEnabled(settings.shift_closing_enabled);
         setDailyEnabled(settings.daily_summary_enabled);
         setMonthlyEnabled(settings.monthly_summary_enabled);
@@ -108,6 +115,7 @@ export const SmsReportingSettings: React.FC<SmsReportingSettingsProps> = ({
         setLastSuccessAt(settings.last_successful_report_at ?? null);
         setLogs(history);
       } catch (err) {
+        setRecipientPhone((prev) => prev || defaultOwnerPhone);
         setBanner({
           ok: false,
           text:
@@ -120,7 +128,7 @@ export const SmsReportingSettings: React.FC<SmsReportingSettingsProps> = ({
         setRefreshingLogs(false);
       }
     },
-    [tenantId, statusFilter, initialTimezone],
+    [tenantId, statusFilter, initialTimezone, defaultOwnerPhone],
   );
 
   useEffect(() => {
@@ -274,7 +282,11 @@ export const SmsReportingSettings: React.FC<SmsReportingSettingsProps> = ({
                   }`}
                 >
                   {phoneCheck.ok
-                    ? `Normalized recipient: ${phoneCheck.e164}`
+                    ? `Normalized SMS alert recipient: ${phoneCheck.e164}${
+                        defaultOwnerPhone && phoneCheck.e164 === defaultOwnerPhone
+                          ? ' (from registered owner phone)'
+                          : ''
+                      }`
                     : phoneCheck.error}
                 </p>
               )}

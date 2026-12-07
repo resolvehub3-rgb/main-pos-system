@@ -25,8 +25,29 @@ export const PIN_MAX_ATTEMPTS = 5;
 /** How long a locked PIN stays locked. */
 export const PIN_LOCKOUT_MS = 15 * 60 * 1000;
 
-/** A cashier PIN is 4–6 digits and nothing else. */
+/** Cashier login PIN length enforced when owners generate a till code. */
+export const CASHIER_PIN_LENGTH = 5;
+
+/** A cashier PIN is 4–6 digits in the backend verifier, and 5 digits when owner-generated. */
 const PIN_PATTERN = /^\d{4,6}$/;
+const FIVE_DIGIT_PIN_PATTERN = /^\d{5}$/;
+
+const WEAK_FIVE_DIGIT_PINS = new Set([
+  '00000',
+  '11111',
+  '22222',
+  '33333',
+  '44444',
+  '55555',
+  '66666',
+  '77777',
+  '88888',
+  '99999',
+  '01234',
+  '12345',
+  '54321',
+  '98765',
+]);
 
 const HASH_SCHEME = 'pbkdf2-sha256';
 const DEFAULT_ITERATIONS = 100_000;
@@ -36,6 +57,49 @@ const KEY_BITS = 256;
 /** True when `pin` is a usable 4–6 digit numeric PIN. */
 export function isValidPin(pin: string): boolean {
   return PIN_PATTERN.test(pin);
+}
+
+/** True when `pin` is an exact 5-digit numeric cashier PIN. */
+export function isValidCashierPin(pin: string): boolean {
+  return FIVE_DIGIT_PIN_PATTERN.test(pin);
+}
+
+function secureRandomInt(maxExclusive: number): number {
+  const cryptoApi = globalThis.crypto;
+  if (!cryptoApi?.getRandomValues) {
+    throw new Error('Secure random generator (crypto.getRandomValues) is unavailable.');
+  }
+  const limit = Math.floor(0x100000000 / maxExclusive) * maxExclusive;
+  const buf = new Uint32Array(1);
+  while (true) {
+    cryptoApi.getRandomValues(buf);
+    if (buf[0] < limit) return buf[0] % maxExclusive;
+  }
+}
+
+/**
+ * Generate a cryptographically random 5-digit numeric PIN for a cashier.
+ * Rejects trivial repeated or sequential patterns so tills never get `12345`.
+ */
+export function generateCashierPin(): string {
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    const candidate = String(secureRandomInt(100_000)).padStart(CASHIER_PIN_LENGTH, '0');
+    if (!WEAK_FIVE_DIGIT_PINS.has(candidate)) return candidate;
+  }
+  return String(secureRandomInt(90_000) + 10_000);
+}
+
+/**
+ * Generate a high-entropy internal password when creating a PIN-only cashier
+ * Auth identity in Supabase (never shown to or typed by the cashier).
+ */
+export function generateInternalStaffPassword(length = 24): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+  let out = '';
+  for (let i = 0; i < length; i += 1) {
+    out += alphabet[secureRandomInt(alphabet.length)];
+  }
+  return out;
 }
 
 function subtle(): SubtleCrypto {

@@ -1,11 +1,16 @@
 import {useEffect, useState} from 'react';
 import {
+  detectDeviceCategory,
   detectInstallPlatform,
+  detectNavigatorOs,
   getPwaInstallState,
   onInstallAvailable,
   promptInstall,
+  type DeviceCategory,
   type InstallPlatform,
+  type NavigatorOsInput,
   type PwaInstallState,
+  type UserOs,
 } from '../../../src/lib/pwa';
 import {SITE} from '../config/site';
 import {navigateRoute} from '../lib/navigation';
@@ -57,6 +62,39 @@ export const INSTALL_PLATFORMS: Array<{
     ],
   },
 ];
+
+export const MOBILE_PLATFORMS = INSTALL_PLATFORMS.filter(
+  (platform) => platform.id === 'chrome-android' || platform.id === 'safari-ios',
+);
+
+export function useDeviceCategory(): DeviceCategory {
+  const [device, setDevice] = useState<DeviceCategory>(() => {
+    if (typeof navigator === 'undefined') return 'desktop';
+    return detectDeviceCategory(navigator.userAgent, navigator.maxTouchPoints ?? 0);
+  });
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined') return;
+    setDevice(detectDeviceCategory(navigator.userAgent, navigator.maxTouchPoints ?? 0));
+  }, []);
+
+  return device;
+}
+
+export function useUserOs(): UserOs {
+  const readOs = (): UserOs => {
+    if (typeof navigator === 'undefined') return 'unknown';
+    return detectNavigatorOs(navigator as NavigatorOsInput);
+  };
+
+  const [os, setOs] = useState<UserOs>(readOs);
+
+  useEffect(() => {
+    setOs(readOs());
+  }, []);
+
+  return os;
+}
 
 export function usePwaInstallStatus(): PwaInstallState {
   const [state, setState] = useState<PwaInstallState>(() =>
@@ -115,9 +153,13 @@ export function InstallInstructionsModal({
   open: boolean;
   onClose: () => void;
 }) {
-  const detectedPlatform: InstallPlatform =
-    typeof navigator === 'undefined' ? 'chrome-windows' : detectInstallPlatform(navigator.userAgent);
-  const [activeTab, setActiveTab] = useState<InstallPlatform>(detectedPlatform);
+  const os = useUserOs();
+  const isWindows = os === 'windows';
+  const detectedPlatform =
+    typeof navigator === 'undefined' ? 'chrome-android' : detectInstallPlatform(navigator.userAgent);
+  const initialMobileTab: InstallPlatform =
+    detectedPlatform === 'safari-ios' ? 'safari-ios' : 'chrome-android';
+  const [activeTab, setActiveTab] = useState<InstallPlatform>(initialMobileTab);
   const [iconFailed, setIconFailed] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -138,9 +180,13 @@ export function InstallInstructionsModal({
   if (!open) return null;
 
   const selectedGuide =
-    INSTALL_PLATFORMS.find((item) => item.id === activeTab) ?? INSTALL_PLATFORMS[0];
-  const detectedGuide =
-    INSTALL_PLATFORMS.find((item) => item.id === detectedPlatform) ?? INSTALL_PLATFORMS[0];
+    MOBILE_PLATFORMS.find((item) => item.id === activeTab) ?? MOBILE_PLATFORMS[0];
+  const detectedLabel =
+    detectedPlatform === 'safari-ios'
+      ? 'iPhone / iPad'
+      : detectedPlatform === 'chrome-android'
+        ? 'Android'
+        : 'Mobile Browser';
 
   async function handleCopyAppLink() {
     if (typeof window === 'undefined' || !navigator.clipboard) return;
@@ -162,7 +208,7 @@ export function InstallInstructionsModal({
       onClick={onClose}
     >
       <div
-        className="modal-panel-in max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl ring-1 ring-black/15"
+        className="modal-panel-in max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white shadow-2xl ring-1 ring-black/15"
         onClick={(event) => event.stopPropagation()}
       >
         {/* Brand Header Band */}
@@ -189,13 +235,13 @@ export function InstallInstructionsModal({
               </div>
               <div>
                 <p className="text-xs font-semibold tracking-wide text-amber-300">
-                  SamTill POS · Windows &amp; Mobile
+                  SamTill Mobile App (PWA)
                 </p>
                 <h2
                   id="smart-install-title"
                   className="mt-0.5 text-xl font-extrabold tracking-tight text-white sm:text-2xl"
                 >
-                  Install SamTill on your device
+                  Install SamTill on your phone
                 </h2>
               </div>
             </div>
@@ -221,78 +267,30 @@ export function InstallInstructionsModal({
           </div>
         </div>
 
-        {/* Section 1: Windows Counter PC Desktop Installer */}
-        <div className="border-b border-slate-200 bg-slate-50 px-6 py-4 sm:px-8 sm:py-5">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3.5">
-              <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-navy-900 text-amber-400">
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  className="h-5 w-5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <rect x="3" y="4" width="18" height="12" rx="2" />
-                  <path d="M8 20h8M12 16v4" />
-                </svg>
-              </div>
-              <div>
-                <h3 className="text-sm font-extrabold text-navy-950">
-                  Windows Counter PC Installer (.exe)
-                </h3>
-                <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
-                  Direct USB/LAN receipt printer, cash drawer kick &amp; dual customer display — no
-                  bridge required.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <a
-                href="#/register"
-                onClick={onClose}
-                className="inline-flex items-center justify-center whitespace-nowrap rounded-lg bg-amber-700 px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-amber-800"
-              >
-                Register &amp; Download .exe
-              </a>
-              <a
-                href="#/account"
-                onClick={onClose}
-                className="inline-flex items-center justify-center whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-navy-900 transition-colors hover:border-navy-900"
-              >
-                Account Download
-              </a>
-            </div>
-          </div>
-        </div>
-
-        {/* Section 2: Browser & Mobile App (PWA) */}
+        {/* Mobile PWA Guide */}
         <div className="px-6 py-5 sm:px-8 sm:py-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <h3 className="text-base font-extrabold text-navy-950">
-                Browser &amp; Mobile App (PWA)
+                Owners &amp; Super-Admins Mobile App
               </h3>
               <p className="mt-0.5 text-xs text-slate-600">
-                Recommended for Shop Owners, Super-Admins, and mobile or laptop access.
+                The PWA is tailored for phones and tablets. For Windows counter PCs, use
+                SamTillPOS.exe.
               </p>
             </div>
             <span className="text-xs font-medium text-slate-500">
-              Detected: <strong className="font-semibold text-navy-900">{detectedGuide.shortTitle}</strong>
+              Detected: <strong className="font-semibold text-navy-900">{detectedLabel}</strong>
             </span>
           </div>
 
-          {/* Segmented Platform Switcher */}
+          {/* Mobile Platform Switcher */}
           <div
             role="tablist"
-            aria-label="Choose your device and browser"
-            className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 sm:grid-cols-4"
+            aria-label="Choose your mobile browser"
+            className="mt-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
           >
-            {INSTALL_PLATFORMS.map((platform) => {
+            {MOBILE_PLATFORMS.map((platform) => {
               const active = activeTab === platform.id;
               return (
                 <button
@@ -302,14 +300,14 @@ export function InstallInstructionsModal({
                   aria-selected={active}
                   aria-label={platform.title}
                   onClick={() => setActiveTab(platform.id)}
-                  className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-bold transition-all ${
+                  className={`inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold transition-all ${
                     active
                       ? 'bg-white text-navy-950 shadow-sm'
                       : 'text-slate-600 hover:text-navy-950'
                   }`}
                 >
                   <PlatformIcon platform={platform.id} />
-                  <span className="truncate">{platform.shortTitle}</span>
+                  <span>{platform.title}</span>
                 </button>
               );
             })}
@@ -317,9 +315,7 @@ export function InstallInstructionsModal({
 
           {/* Selected Platform Steps */}
           <div className="mt-5">
-            <p className="text-xs font-bold text-slate-500">
-              Steps for {selectedGuide.title}
-            </p>
+            <p className="text-xs font-bold text-slate-500">Steps for {selectedGuide.title}</p>
             <ol className="mt-3 divide-y divide-slate-100">
               {selectedGuide.steps.map((step, index) => (
                 <li key={step} className="flex items-start gap-3.5 py-3 first:pt-1 last:pb-1">
@@ -333,11 +329,11 @@ export function InstallInstructionsModal({
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500">
-            <span>Dedicated app window</span>
+            <span>Full-screen mobile app</span>
             <span aria-hidden="true">·</span>
-            <span>Taskbar &amp; home screen shortcut</span>
+            <span>Home screen icon</span>
             <span aria-hidden="true">·</span>
-            <span>Live cloud sync</span>
+            <span>Live shop sync</span>
           </div>
         </div>
 
@@ -348,13 +344,8 @@ export function InstallInstructionsModal({
               href="/app/login?install=1"
               className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-navy-900 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-navy-800"
             >
-              <span>Open SamTill PWA to Install</span>
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 20 20"
-                className="h-4 w-4"
-                fill="currentColor"
-              >
+              <span>Open SamTill Mobile App</span>
+              <svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor">
                 <path
                   fillRule="evenodd"
                   d="M3 10a.75.75 0 0 1 .75-.75h10.638L10.23 5.29a.75.75 0 1 1 1.04-1.08l5.5 5.25a.75.75 0 0 1 0 1.08l-5.5 5.25a.75.75 0 1 1-1.04-1.08l4.158-3.96H3.75A.75.75 0 0 1 3 10Z"
@@ -387,17 +378,19 @@ export function InstallInstructionsModal({
             </button>
           </div>
 
-          <a
-            href="/download"
-            onClick={(event) => {
-              event.preventDefault();
-              onClose();
-              navigateRoute('/download');
-            }}
-            className="whitespace-nowrap text-xs font-bold text-navy-700 underline-offset-4 transition-colors hover:text-amber-700 hover:underline"
-          >
-            Full download &amp; setup page
-          </a>
+          {isWindows && (
+            <a
+              href="#/register?next=account"
+              onClick={(event) => {
+                event.preventDefault();
+                onClose();
+                navigateRoute('#/register?next=account');
+              }}
+              className="whitespace-nowrap text-xs font-bold text-amber-700 underline-offset-4 transition-colors hover:text-amber-800 hover:underline"
+            >
+              Need Windows .exe? Register →
+            </a>
+          )}
         </div>
       </div>
     </div>
@@ -411,26 +404,67 @@ export default function SmartInstallButton({
   variant?: 'nav' | 'hero' | 'mobile';
   onAction?: () => void;
 }) {
+  const device = useDeviceCategory();
+  const os = useUserOs();
+  const isWindows = os === 'windows';
   const status = usePwaInstallStatus();
   const [modalOpen, setModalOpen] = useState(false);
   const [dismissNote, setDismissNote] = useState(false);
 
   const className =
     variant === 'hero'
-      ? 'inline-flex items-center justify-center rounded-full border-2 border-navy-400 px-8 py-4 text-base font-bold text-white transition-colors hover:border-amber-400 hover:text-amber-300'
+      ? 'inline-flex items-center justify-center whitespace-nowrap rounded-full border-2 border-navy-400 px-8 py-4 text-base font-bold text-white transition-colors hover:border-amber-400 hover:text-amber-300'
       : variant === 'mobile'
         ? 'block w-full rounded-full border border-amber-500 px-5 py-3 text-center text-base font-bold text-amber-300 transition-colors hover:bg-amber-500/10'
-        : 'inline-flex items-center rounded-full border border-amber-500 px-4 py-2 text-sm font-bold text-amber-300 transition-colors hover:bg-amber-500/10 hover:text-amber-200';
+        : 'inline-flex items-center whitespace-nowrap rounded-full border border-amber-500 px-4 py-2 text-sm font-bold text-amber-300 transition-colors hover:bg-amber-500/10 hover:text-amber-200';
 
-  if (status === 'installed') {
+  // Only show the Windows (.exe) registration CTA on Windows desktops;
+  // non-Windows desktops (macOS/Linux) open the mobile install guide without .exe confusion.
+  if (device === 'desktop' && isWindows) {
+    const label = variant === 'nav' ? 'Register for .exe' : 'Register & Download .exe';
     return (
-      <a href={SITE.webAppUrl} onClick={onAction} className={className}>
-        Open SamTill
+      <a
+        href="#/register?next=account"
+        onClick={(event) => {
+          event.preventDefault();
+          onAction?.();
+          navigateRoute('#/register?next=account');
+        }}
+        className={className}
+      >
+        {label}
       </a>
     );
   }
 
-  async function handleClick() {
+  if (device === 'desktop') {
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            onAction?.();
+            setModalOpen(true);
+          }}
+          className={className}
+        >
+          Mobile App Guide
+        </button>
+        <InstallInstructionsModal open={modalOpen} onClose={() => setModalOpen(false)} />
+      </>
+    );
+  }
+
+  // On mobile devices, expose the Mobile App (PWA) install / open flow.
+  if (status === 'installed') {
+    return (
+      <a href={SITE.webAppUrl} onClick={onAction} className={className}>
+        Open SamTill App
+      </a>
+    );
+  }
+
+  async function handleMobileClick() {
     onAction?.();
     if (status === 'installable') {
       const outcome = await promptInstall();
@@ -446,8 +480,8 @@ export default function SmartInstallButton({
 
   return (
     <>
-      <button type="button" onClick={() => void handleClick()} className={className}>
-        Install SamTill
+      <button type="button" onClick={() => void handleMobileClick()} className={className}>
+        Install Mobile App
       </button>
       {dismissNote && variant === 'hero' && (
         <span className="self-center text-xs text-navy-200">

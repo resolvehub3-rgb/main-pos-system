@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Lock,
   Mail,
@@ -11,41 +11,107 @@ import {
   Building,
   MapPin,
   KeyRound,
+  UserCheck,
+  Delete,
 } from 'lucide-react';
 import { UserAccount } from '../types';
 import { db } from '../lib/supabaseClient';
+import { normalizeGhanaPhone } from '../lib/smsReporting';
+import { isValidCashierPin } from '../lib/pinAuth';
+
+export interface AutoLockNotice {
+  cashierId?: string;
+  cashierName?: string;
+  minutes: number;
+  reason: 'inactivity' | 'manual';
+  lockedAt: string;
+}
 
 interface AuthPageProps {
   initialTab?: 'login' | 'register';
+  autoLockNotice?: AutoLockNotice | null;
   onLoginSuccess: (user: UserAccount) => void;
 }
 
-export const AuthPage: React.FC<AuthPageProps> = ({ initialTab = 'login', onLoginSuccess }) => {
-  const [activeTab, setActiveTab] = useState<'login' | 'register'>(initialTab);
+export const AuthPage: React.FC<AuthPageProps> = ({
+  initialTab = 'login',
+  autoLockNotice = null,
+  onLoginSuccess,
+}) => {
+  const [activeTab, setActiveTab] = useState<'login' | 'register'>(
+    autoLockNotice ? 'login' : initialTab
+  );
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
 
   // Login form state
+  const [loginMode, setLoginMode] = useState<'owner' | 'cashier'>(
+    autoLockNotice?.cashierId ? 'cashier' : 'owner'
+  );
   const [loginEmail, setLoginEmail] = useState<string>('');
   const [loginPassword, setLoginPassword] = useState<string>('');
+  const [cashiers, setCashiers] = useState<UserAccount[]>(() =>
+    db.getUsers().filter((u) => u.role === 'cashier' && u.is_active)
+  );
+  const [selectedCashierId, setSelectedCashierId] = useState<string>(() => {
+    const active = db.getUsers().filter((u) => u.role === 'cashier' && u.is_active);
+    if (autoLockNotice?.cashierId && active.some((c) => c.id === autoLockNotice.cashierId)) {
+      return autoLockNotice.cashierId;
+    }
+    return active[0]?.id ?? '';
+  });
+  const [cashierPin, setCashierPin] = useState<string>('');
+  const [showCashierPin, setShowCashierPin] = useState<boolean>(false);
 
   // Register form state (supermarket shop registration)
   const [regFullName, setRegFullName] = useState<string>('');
   const [regEmail, setRegEmail] = useState<string>('');
   const [regPhone, setRegPhone] = useState<string>('');
   const [regPassword, setRegPassword] = useState<string>('');
-  const [regPin, setRegPin] = useState<string>('1234');
+  const [showRegPassword, setShowRegPassword] = useState<boolean>(false);
   const [regShopName, setRegShopName] = useState<string>('');
   const [regShopAddress, setRegShopAddress] = useState<string>('Accra, Ghana');
 
-  // Handle traditional Login
+  useEffect(() => {
+    if (!autoLockNotice) return;
+    setActiveTab('login');
+    setErrorMsg('');
+    setCashierPin('');
+    if (autoLockNotice.cashierId) {
+      setLoginMode('cashier');
+      setSelectedCashierId(autoLockNotice.cashierId);
+    } else {
+      setLoginMode('owner');
+    }
+  }, [autoLockNotice]);
+
+  useEffect(() => {
+    const syncCashiers = () => {
+      const activeCashiers = db.getUsers().filter((u) => u.role === 'cashier' && u.is_active);
+      setCashiers(activeCashiers);
+      setSelectedCashierId((prev) => {
+        if (prev && activeCashiers.some((c) => c.id === prev)) return prev;
+        if (
+          autoLockNotice?.cashierId &&
+          activeCashiers.some((c) => c.id === autoLockNotice.cashierId)
+        ) {
+          return autoLockNotice.cashierId;
+        }
+        return activeCashiers[0]?.id ?? '';
+      });
+    };
+    syncCashiers();
+    return db.subscribe(syncCashiers);
+  }, [autoLockNotice?.cashierId]);
+
+  // Handle Owner / Admin Email & Password Login
   const handleLoginSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
     if (!loginEmail.trim()) {
-      setErrorMsg('Please enter your email or staff username.');
+      setErrorMsg('Please enter your registered email address.');
       return;
     }
 
@@ -61,6 +127,40 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialTab = 'login', onLogi
     }, 200);
   };
 
+  // Handle Cashier 5-Digit PIN Login (POS access only)
+  const handleCashierPinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+
+    if (!selectedCashierId) {
+      setErrorMsg('Please select a cashier account.');
+      return;
+    }
+
+    if (!isValidCashierPin(cashierPin)) {
+      setErrorMsg('Please enter your 5-digit cashier PIN.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const result = await db.loginWithPin(selectedCashierId, cashierPin);
+      if (result.success && result.user) {
+        setCashierPin('');
+        onLoginSuccess(result.user);
+      } else {
+        setErrorMsg(result.message || 'Invalid cashier PIN.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const appendPinDigit = (digit: string) => {
+    setErrorMsg('');
+    setCashierPin((prev) => (prev.length < 5 ? `${prev}${digit}` : prev));
+  };
+
   // Handle Registration
   const handleRegisterSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,8 +171,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialTab = 'login', onLogi
       return;
     }
 
-    if (!regFullName.trim() || !regEmail.trim() || !regPhone.trim()) {
+    if (!regFullName.trim() || !regEmail.trim()) {
       setErrorMsg('Please complete all required contact fields.');
+      return;
+    }
+
+    if (!regPhone.trim()) {
+      setErrorMsg('Please enter the shop owner phone number for SMS alerts.');
+      return;
+    }
+
+    const phoneCheck = normalizeGhanaPhone(regPhone);
+    if (!phoneCheck.ok) {
+      setErrorMsg(phoneCheck.error);
       return;
     }
 
@@ -80,6 +191,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialTab = 'login', onLogi
       setErrorMsg('Please choose a secure account password.');
       return;
     }
+
+    const ownerPhoneE164 = phoneCheck.e164;
 
     setLoading(true);
     setTimeout(async () => {
@@ -92,7 +205,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialTab = 'login', onLogi
         ? await db.registerOnline({
             full_name: regFullName,
             email: regEmail,
-            phone: regPhone,
+            phone: ownerPhoneE164,
             password: regPassword,
             shop_name: regShopName,
             shop_address: regShopAddress,
@@ -100,9 +213,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialTab = 'login', onLogi
         : db.register({
             full_name: regFullName,
             email: regEmail,
-            phone: regPhone,
+            phone: ownerPhoneE164,
             password: regPassword,
-            pin: regPin || '1234',
             role: 'shop_owner',
             shop_name: regShopName,
             shop_address: regShopAddress,
@@ -217,6 +329,27 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialTab = 'login', onLogi
 
               {/* Form Body Container */}
               <div className="p-6 sm:p-8 flex-1">
+                {autoLockNotice && activeTab === 'login' && (
+                  <div
+                    role="status"
+                    className="mb-5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs flex items-start gap-2.5"
+                  >
+                    <Lock className="w-4 h-4 flex-shrink-0 text-amber-600 mt-0.5" />
+                    <div>
+                      <p className="font-bold">
+                        {autoLockNotice.reason === 'manual'
+                          ? 'Cashier POS Locked'
+                          : `Till Auto-Locked After ${autoLockNotice.minutes} Minute${autoLockNotice.minutes === 1 ? '' : 's'} of Inactivity`}
+                      </p>
+                      <p className="mt-0.5 text-amber-800">
+                        {autoLockNotice.cashierId
+                          ? `${autoLockNotice.cashierName || 'Cashier'} was logged out automatically. Enter your 5-digit cashier PIN to resume.`
+                          : `${autoLockNotice.cashierName || 'Operator'} was logged out automatically. Sign in to resume.`}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {errorMsg && (
                   <div className="mb-5 p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center gap-2.5">
                     <AlertCircle className="w-4 h-4 flex-shrink-0 text-rose-600" />
@@ -227,66 +360,220 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialTab = 'login', onLogi
                 {/* ===================== SIGN IN VIEW ===================== */}
                 {activeTab === 'login' ? (
                   <div>
-                    {/* Standard Credential Form (1-Click role login & pre-configured accounts removed) */}
-                    <form onSubmit={handleLoginSubmit} className="space-y-4">
-                      <div>
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                          Email or Staff Username
-                        </label>
-                        <div className="relative">
-                          <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            required
-                            placeholder="Enter your registered email address"
-                            value={loginEmail}
-                            onChange={(e) => setLoginEmail(e.target.value)}
-                            className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28] focus:bg-white transition"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                            Password
-                          </label>
-                          <a
-                            href="/#/forgot-password"
-                            className="text-xs font-semibold text-[#F28C28] hover:underline"
-                          >
-                            Forgot password?
-                          </a>
-                        </div>
-                        <div className="relative">
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type={showPassword ? 'text' : 'password'}
-                            required
-                            placeholder="Enter your account password"
-                            value={loginPassword}
-                            onChange={(e) => setLoginPassword(e.target.value)}
-                            className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28] focus:bg-white transition"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword(!showPassword)}
-                            className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                          >
-                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                          </button>
-                        </div>
-                      </div>
-
+                    {/* Mode Switcher: Owner / Admin (Email & Password) vs Cashier (5-Digit PIN) */}
+                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-2xl mb-5">
                       <button
-                        type="submit"
-                        disabled={loading}
-                        className="w-full mt-2 py-3 bg-[#F28C28] hover:bg-orange-600 text-white font-bold text-sm rounded-xl transition shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                        type="button"
+                        onClick={() => {
+                          setLoginMode('owner');
+                          setErrorMsg('');
+                        }}
+                        className={`py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                          loginMode === 'owner'
+                            ? 'bg-white text-[#102A4C] shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
                       >
-                        <span>{loading ? 'Authenticating...' : 'Sign In to Workspace'}</span>
-                        <ArrowRight className="w-4 h-4" />
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Owner / Admin Login</span>
                       </button>
-                    </form>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLoginMode('cashier');
+                          setErrorMsg('');
+                        }}
+                        className={`py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                          loginMode === 'cashier'
+                            ? 'bg-white text-[#102A4C] shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <KeyRound className="w-3.5 h-3.5 text-[#F28C28]" />
+                        <span>Cashier 5-Digit PIN</span>
+                      </button>
+                    </div>
+
+                    {loginMode === 'owner' ? (
+                      <form onSubmit={handleLoginSubmit} className="space-y-4">
+                        <div>
+                          <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                            Email Address
+                          </label>
+                          <div className="relative">
+                            <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              required
+                              placeholder="Enter your registered email address"
+                              value={loginEmail}
+                              onChange={(e) => setLoginEmail(e.target.value)}
+                              className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28] focus:bg-white transition"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between mb-1.5">
+                            <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                              Password
+                            </label>
+                            <a
+                              href="/#/forgot-password"
+                              className="text-xs font-semibold text-[#F28C28] hover:underline"
+                            >
+                              Forgot password?
+                            </a>
+                          </div>
+                          <div className="relative">
+                            <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              type={showPassword ? 'text' : 'password'}
+                              required
+                              placeholder="Enter your account password"
+                              value={loginPassword}
+                              onChange={(e) => setLoginPassword(e.target.value)}
+                              className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28] focus:bg-white transition"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword(!showPassword)}
+                              aria-label={showPassword ? 'Hide password' : 'Show password'}
+                              title={showPassword ? 'Hide password' : 'Show password'}
+                              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                            >
+                              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                          </div>
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={loading}
+                          className="w-full mt-2 py-3 bg-[#F28C28] hover:bg-orange-600 text-white font-bold text-sm rounded-xl transition shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                        >
+                          <span>{loading ? 'Authenticating...' : 'Sign In to Workspace'}</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </button>
+                      </form>
+                    ) : (
+                      <form onSubmit={(e) => void handleCashierPinSubmit(e)} className="space-y-4">
+                        {cashiers.length === 0 ? (
+                          <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-xs leading-relaxed">
+                            <p className="font-bold">No cashiers added to this till yet.</p>
+                            <p className="mt-1">
+                              Ask the Shop Owner to sign in once on this device and create cashiers
+                              under <strong>Staff → Add Cashier</strong> to generate their 5-digit POS PIN.
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            <div>
+                              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                                Select Cashier
+                              </label>
+                              <div className="relative">
+                                <UserCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                <select
+                                  value={selectedCashierId}
+                                  onChange={(e) => {
+                                    setSelectedCashierId(e.target.value);
+                                    setErrorMsg('');
+                                  }}
+                                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28] focus:bg-white transition"
+                                >
+                                  {cashiers.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.full_name}
+                                      {c.shop_name ? ` — ${c.shop_name}` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                                Cashier 5-Digit PIN
+                              </label>
+                              <div className="relative">
+                                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                <input
+                                  type={showCashierPin ? 'text' : 'password'}
+                                  inputMode="numeric"
+                                  maxLength={5}
+                                  required
+                                  placeholder="•••••"
+                                  value={cashierPin}
+                                  onChange={(e) => {
+                                    const digits = e.target.value.replace(/\D/g, '').slice(0, 5);
+                                    setCashierPin(digits);
+                                    if (errorMsg) setErrorMsg('');
+                                  }}
+                                  className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-center font-mono text-lg font-black tracking-[0.45em] text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28] focus:bg-white transition"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowCashierPin((v) => !v)}
+                                  aria-label={showCashierPin ? 'Hide PIN' : 'Show PIN'}
+                                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                                >
+                                  {showCashierPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Touch-friendly 5-digit POS keypad */}
+                            <div className="grid grid-cols-3 gap-2 pt-1">
+                              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                                <button
+                                  key={digit}
+                                  type="button"
+                                  onClick={() => appendPinDigit(digit)}
+                                  className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-900 font-bold text-base transition cursor-pointer"
+                                >
+                                  {digit}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCashierPin('');
+                                  setErrorMsg('');
+                                }}
+                                className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs transition cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => appendPinDigit('0')}
+                                className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-900 font-bold text-base transition cursor-pointer"
+                              >
+                                0
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Backspace"
+                                onClick={() => setCashierPin((prev) => prev.slice(0, -1))}
+                                className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center transition cursor-pointer"
+                              >
+                                <Delete className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            <button
+                              type="submit"
+                              disabled={loading || cashierPin.length !== 5}
+                              className="w-full py-3 bg-[#102A4C] hover:bg-slate-800 text-white font-bold text-sm rounded-xl transition shadow-lg shadow-slate-900/20 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                            >
+                              <span>{loading ? 'Verifying PIN...' : 'Open Cashier POS'}</span>
+                              <ArrowRight className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                      </form>
+                    )}
 
                     <div className="mt-6 text-center pt-4 border-t border-slate-100">
                       <button
@@ -362,19 +649,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialTab = 'login', onLogi
 
                       <div>
                         <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
-                          Phone Number *
+                          Owner Phone (for SMS Alerts) *
                         </label>
                         <div className="relative">
                           <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                           <input
                             type="tel"
                             required
-                            placeholder="e.g. +233 24 123 4567"
+                            placeholder="e.g. 024 123 4567 or +233 24 123 4567"
                             value={regPhone}
                             onChange={(e) => setRegPhone(e.target.value)}
                             className="w-full pl-10 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28]"
                           />
                         </div>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Used automatically as your SMS sales &amp; shift-closing alert number.
+                        </p>
                       </div>
                     </div>
 
@@ -395,39 +685,29 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialTab = 'login', onLogi
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
-                          Password *
-                        </label>
-                        <div className="relative">
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="password"
-                            required
-                            placeholder="Create a password"
-                            value={regPassword}
-                            onChange={(e) => setRegPassword(e.target.value)}
-                            className="w-full pl-10 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28]"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
-                          Till Security PIN (4-digit)
-                        </label>
-                        <div className="relative">
-                          <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="text"
-                            maxLength={4}
-                            placeholder="1234"
-                            value={regPin}
-                            onChange={(e) => setRegPin(e.target.value)}
-                            className="w-full pl-10 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28]"
-                          />
-                        </div>
+                    <div>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                        Password *
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type={showRegPassword ? 'text' : 'password'}
+                          required
+                          placeholder="Create a password"
+                          value={regPassword}
+                          onChange={(e) => setRegPassword(e.target.value)}
+                          className="w-full pl-10 pr-10 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowRegPassword((v) => !v)}
+                          aria-label={showRegPassword ? 'Hide password' : 'Show password'}
+                          title={showRegPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                        >
+                          {showRegPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
                       </div>
                     </div>
 

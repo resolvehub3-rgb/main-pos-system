@@ -1,4 +1,6 @@
+import {getOsDisplayName} from '../../../src/lib/pwa';
 import {Reveal} from './Reveal';
+import {useUserOs} from './SmartInstallButton';
 
 const FAQS: Array<{q: string; a: string}> = [
   {
@@ -36,6 +38,9 @@ const FAQS: Array<{q: string; a: string}> = [
 ];
 
 export default function Faq() {
+  const os = useUserOs();
+  const isWindows = os === 'windows';
+
   return (
     <section id="faq" className="bg-navy-950 py-20 lg:py-28">
       <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
@@ -81,26 +86,48 @@ export default function Faq() {
                 Windows Counter PC &amp; Mobile PWA
               </p>
               <h3 className="mt-1 text-lg font-extrabold text-white">
-                Register &amp; Download SamTillPOS.exe
+                {isWindows
+                  ? 'Register & Download SamTillPOS.exe'
+                  : 'Install Mobile PWA or Open Web Workspace'}
               </h3>
               <p className="mt-1 text-sm text-navy-200">
-                Create your account to download the Windows (.exe) till installer, or sign in to
-                your account portal.
+                {isWindows
+                  ? 'Create your account to download the Windows (.exe) till installer, or sign in to your account portal.'
+                  : `Viewing on ${getOsDisplayName(os)} — install the Mobile App on your phone or sign in online. Open this page on a Windows PC to download SamTillPOS.exe.`}
               </p>
             </div>
             <div className="flex flex-wrap gap-3 shrink-0">
-              <a
-                href="#/register"
-                className="inline-flex items-center justify-center rounded-full bg-amber-600 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-amber-700"
-              >
-                Register to Download .exe
-              </a>
-              <a
-                href="#/account"
-                className="inline-flex items-center justify-center rounded-full border border-navy-500 px-5 py-3 text-sm font-bold text-white transition-colors hover:border-amber-400 hover:text-amber-300"
-              >
-                Download SamTillPOS.exe →
-              </a>
+              {isWindows ? (
+                <>
+                  <a
+                    href="#/register"
+                    className="inline-flex items-center justify-center rounded-full bg-amber-600 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-amber-700"
+                  >
+                    Register to Download .exe
+                  </a>
+                  <a
+                    href="#/account"
+                    className="inline-flex items-center justify-center rounded-full border border-navy-500 px-5 py-3 text-sm font-bold text-white transition-colors hover:border-amber-400 hover:text-amber-300"
+                  >
+                    Download SamTillPOS.exe →
+                  </a>
+                </>
+              ) : (
+                <>
+                  <a
+                    href="#/download"
+                    className="inline-flex items-center justify-center rounded-full bg-amber-600 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-amber-700"
+                  >
+                    Mobile Install Guide
+                  </a>
+                  <a
+                    href="/app/login"
+                    className="inline-flex items-center justify-center rounded-full border border-navy-500 px-5 py-3 text-sm font-bold text-white transition-colors hover:border-amber-400 hover:text-amber-300"
+                  >
+                    Open Web Login →
+                  </a>
+                </>
+              )}
             </div>
           </div>
         </Reveal>

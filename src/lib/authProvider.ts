@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { UserAccount, UserRole } from '../types/index.ts';
 import { attemptsLeftMessage, lockoutMessage, PIN_LOCKOUT_MS } from './pinAuth.ts';
+import { normalizeGhanaPhone } from './smsReporting.ts';
 
 /**
  * Supabase Auth adapter for the POS.
@@ -488,6 +489,42 @@ export function formatProvisionError(
  * provisioning is completed on their first sign-in (see `DatabaseService.login`
  * which calls the same RPC when a signed-in identity has no shop yet).
  */
+function normalizeOwnerPhoneForProvisioning(phone: string): string {
+  const trimmed = phone.trim();
+  if (!trimmed) return '';
+  const check = normalizeGhanaPhone(trimmed);
+  return check.ok ? check.e164 : trimmed;
+}
+
+/**
+ * Best-effort default of `sms_reporting_settings.recipient_phone` using the
+ * owner's registered phone number so SMS alerts require no manual re-entry.
+ * Never throws or fails shop provisioning if the RPC already seeded the row
+ * or a lightweight test stub does not expose `.upsert()`.
+ */
+async function seedOwnerSmsSettings(
+  client: SupabaseAuthClient,
+  tenantId: string,
+  phone: string
+): Promise<void> {
+  const check = normalizeGhanaPhone(phone);
+  if (!check.ok || !tenantId || typeof client.from !== 'function') return;
+  try {
+    const query = client.from('sms_reporting_settings');
+    if (typeof query?.upsert === 'function') {
+      await query.upsert(
+        {
+          tenant_id: tenantId,
+          recipient_phone: check.e164,
+        },
+        { onConflict: 'tenant_id', ignoreDuplicates: true }
+      );
+    }
+  } catch {
+    // Migration RPC & backend getSmsSettings fallback also resolve owner phone.
+  }
+}
+
 export async function signUpAndProvisionShop(
   client: SupabaseAuthClient,
   params: {
@@ -499,6 +536,7 @@ export async function signUpAndProvisionShop(
     phone: string;
   }
 ): Promise<ProvisionResult> {
+  const ownerPhone = normalizeOwnerPhoneForProvisioning(params.phone);
   const { data, error } = await client.auth.signUp({
     email: params.email,
     password: params.password,
@@ -507,7 +545,7 @@ export async function signUpAndProvisionShop(
         full_name: params.fullName,
         shop_name: params.shopName,
         shop_address: params.shopAddress ?? null,
-        phone: params.phone,
+        phone: ownerPhone,
       },
     },
   });
@@ -534,7 +572,7 @@ export async function signUpAndProvisionShop(
     p_shop_name: params.shopName,
     p_shop_address: params.shopAddress ?? null,
     p_owner_name: params.fullName,
-    p_owner_phone: params.phone,
+    p_owner_phone: ownerPhone,
   });
   if (rpcError) {
     return { ok: false, message: formatProvisionError('Could not create your shop', rpcError) };
@@ -542,7 +580,13 @@ export async function signUpAndProvisionShop(
   if (!tenantId) {
     return { ok: false, message: 'Could not create your shop: no shop id was returned.' };
   }
-  return { ok: true, authUser: { id: authUser.id, email: authUser.email }, tenantId: String(tenantId) };
+  const provisionedTenantId = String(tenantId);
+  await seedOwnerSmsSettings(client, provisionedTenantId, ownerPhone);
+  return {
+    ok: true,
+    authUser: { id: authUser.id, email: authUser.email },
+    tenantId: provisionedTenantId,
+  };
 }
 
 /**
@@ -559,15 +603,18 @@ export async function ensureOwnerShop(
   client: SupabaseAuthClient,
   params: { shopName: string; shopAddress?: string; fullName: string; phone: string }
 ): Promise<{ ok: true; tenantId: string } | { ok: false; message: string }> {
+  const ownerPhone = normalizeOwnerPhoneForProvisioning(params.phone);
   const { data: tenantId, error } = await client.rpc('create_tenant_with_owner', {
     p_shop_name: params.shopName,
     p_shop_address: params.shopAddress ?? null,
     p_owner_name: params.fullName,
-    p_owner_phone: params.phone,
+    p_owner_phone: ownerPhone,
   });
   if (error) return { ok: false, message: formatProvisionError('Could not set up your shop', error) };
   if (!tenantId) return { ok: false, message: 'Could not set up your shop: no shop id was returned.' };
-  return { ok: true, tenantId: String(tenantId) };
+  const provisionedTenantId = String(tenantId);
+  await seedOwnerSmsSettings(client, provisionedTenantId, ownerPhone);
+  return { ok: true, tenantId: provisionedTenantId };
 }
 
 /**

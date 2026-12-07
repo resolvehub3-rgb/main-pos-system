@@ -68,11 +68,11 @@ export default function Nav() {
           })}
         </ul>
 
-        <div className="hidden items-center gap-3 lg:flex">
+        <div className="hidden items-center gap-3 lg:flex shrink-0">
           <SmartInstallButton variant="nav" />
           <a
             href={SITE.loginUrl}
-            className="inline-flex items-center rounded-full bg-amber-700 px-5 py-2 text-sm font-bold text-white transition-colors hover:bg-amber-800"
+            className="inline-flex items-center whitespace-nowrap rounded-full bg-amber-700 px-5 py-2 text-sm font-bold text-white transition-colors hover:bg-amber-800"
           >
             Login
           </a>

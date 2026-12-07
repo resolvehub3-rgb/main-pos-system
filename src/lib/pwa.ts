@@ -54,6 +54,18 @@ export function resolveInstallState(input: {
   return 'unsupported';
 }
 
+export {
+  detectDeviceCategory,
+  detectNavigatorOs,
+  detectUserOs,
+  getOsDisplayName,
+  isWindowsOs,
+  MOBILE_INSTALL_GUIDES,
+  type DeviceCategory,
+  type NavigatorOsInput,
+  type UserOs,
+} from './pwaInstall.ts';
+
 /** Detect preferred browser/OS guide tab from a User-Agent string. */
 export function detectInstallPlatform(userAgent: string): InstallPlatform {
   const ua = userAgent || '';

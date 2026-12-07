@@ -757,3 +757,100 @@ test('POST /api/admin/delete-tenant enforces super_admin role and skips missing 
   );
 });
 
+test('Owner SMS settings and test SMS default to registered shop owner phone when settings row is absent', async () => {
+  const cfg = makeDispatchConfig();
+  const ownerJwt = await signHs256Jwt(
+    {
+      sub: TEST_USER_ID,
+      iss: `${cfg.supabaseUrl}/auth/v1`,
+      aud: 'authenticated',
+      role: 'authenticated',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    },
+    cfg.authJwtSecret!,
+  );
+
+  const sentRecipients: string[][] = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (url.includes('/rest/v1/profiles')) {
+      return new Response(JSON.stringify([{id: TEST_USER_ID, role: 'shop_owner'}]), {status: 200});
+    }
+    if (url.includes('/rest/v1/tenant_memberships')) {
+      return new Response(
+        JSON.stringify([{tenant_id: TEST_TENANT_ID, role: 'shop_owner', is_active: true}]),
+        {status: 200},
+      );
+    }
+    if (url.includes('/rest/v1/sms_reporting_settings')) {
+      return new Response(JSON.stringify([]), {status: 200});
+    }
+    if (url.includes('/rest/v1/tenants')) {
+      return new Response(
+        JSON.stringify([
+          {
+            id: TEST_TENANT_ID,
+            name: 'Tema Fresh Mart',
+            phone: '024 765 4321',
+            currency: 'GHS',
+            timezone: 'Africa/Accra',
+            is_active: true,
+            subscription_status: 'active',
+          },
+        ]),
+        {status: 200},
+      );
+    }
+    if (url.includes('/rest/v1/sms_report_logs') && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify([{id: 'log-test-1', retry_count: 0, ...body}]), {status: 201});
+    }
+    if (url.includes('/rest/v1/sms_report_logs') && method === 'PATCH') {
+      const patch = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify([{id: 'log-test-1', retry_count: 0, ...patch}]), {status: 200});
+    }
+    if (url.includes('sasusync.com')) {
+      const payload = JSON.parse(String(init?.body)) as {recipients: string[]};
+      sentRecipients.push(payload.recipients);
+      return new Response(JSON.stringify({success: true, data: {task_id: 'task_owner_1'}}), {
+        status: 200,
+      });
+    }
+    return new Response(JSON.stringify([]), {status: 200});
+  };
+
+  await withEnvAndFetch(
+    {
+      SUPABASE_URL: cfg.supabaseUrl,
+      SUPABASE_SERVICE_ROLE_KEY: cfg.supabaseServiceRoleKey,
+      SUPABASE_AUTH_JWT_SECRET: cfg.authJwtSecret,
+      SASUSYNC_API_KEY: cfg.sasusyncApiKey,
+    },
+    mockFetch,
+    async () => {
+      const res = await settingsGet(
+        new Request(`http://localhost/api/sms/settings?tenantId=${TEST_TENANT_ID}`, {
+          headers: {Authorization: `Bearer ${ownerJwt}`},
+        }),
+      );
+      assertEqual(res.status, 200);
+      const data = (await res.json()) as {settings: {recipient_phone: string}};
+      assertEqual(data.settings.recipient_phone, '+233247654321');
+
+      const testRes = await testSmsPost(
+        new Request('http://localhost/api/sms/test', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${ownerJwt}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({tenantId: TEST_TENANT_ID}),
+        }),
+      );
+      assertEqual(testRes.status, 200);
+      assertEqual(sentRecipients[0]?.[0], '233247654321');
+    },
+  );
+});
+

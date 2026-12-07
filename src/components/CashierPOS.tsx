@@ -27,12 +27,14 @@ import {
   Check,
   ChevronRight,
   ShieldAlert,
+  Lock,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { formatGHS, calculateCartTotals, calculateCashChange } from '../lib/money';
 import { playScannerBeep, playSaleChime } from '../lib/sound';
 import { findProductByBarcode } from '../lib/barcode';
 import { useTerminalSettings } from '../lib/terminalSettings';
+import { formatAutoLockDuration } from '../lib/autoLock';
 import { useCustomerDisplayConnection } from '../lib/customerDisplayStatus';
 import {
   isDesktopApp,
@@ -66,6 +68,12 @@ interface CashierPOSProps {
   pendingSignOut?: boolean;
   /** The operator dismissed the close-shift prompt — keep them signed in. */
   onCancelSignOut?: () => void;
+  /** Seconds remaining before inactivity auto-lock logs out the current session. */
+  idleWarningSeconds?: number | null;
+  /** Reset inactivity timer when the operator clicks "Stay Signed In". */
+  onDismissIdleWarning?: () => void;
+  /** Immediately lock the till (logs out to the 5-digit PIN login screen). */
+  onLockTillNow?: () => void;
 }
 
 export const CashierPOS: React.FC<CashierPOSProps> = ({
@@ -79,6 +87,9 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   setCart,
   pendingSignOut = false,
   onCancelSignOut,
+  idleWarningSeconds = null,
+  onDismissIdleWarning,
+  onLockTillNow,
 }) => {
   // Navigation Tabs for Cashier
   const [activeTab, setActiveTab] = useState<'pos' | 'history' | 'checker' | 'shift'>('pos');
@@ -638,7 +649,32 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   const cashChange = calculateCashChange(totals.total, cashTendered);
 
   return (
-    <div className="flex flex-col md:flex-row h-[calc(100vh-4rem)] bg-[#F5F7FA] overflow-hidden font-['Montserrat',sans-serif]">
+    <div className="flex flex-col md:flex-row h-[calc(100vh-4rem)] bg-[#F5F7FA] overflow-hidden font-['Montserrat',sans-serif] relative">
+      {idleWarningSeconds !== null && idleWarningSeconds > 0 && (
+        <div
+          role="alert"
+          className="fixed bottom-4 right-4 z-50 max-w-sm bg-[#102A4C] text-white border border-amber-400/60 rounded-2xl shadow-2xl px-4 py-3 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 text-xs">
+            <Lock className="w-4 h-4 text-[#F28C28] flex-shrink-0" />
+            <div>
+              <p className="font-bold">Till locking in {idleWarningSeconds}s</p>
+              <p className="text-[11px] text-slate-300">
+                Inactivity auto-lock will require your 5-digit PIN.
+              </p>
+            </div>
+          </div>
+          {onDismissIdleWarning && (
+            <button
+              type="button"
+              onClick={onDismissIdleWarning}
+              className="px-3 py-1.5 rounded-xl bg-[#F28C28] hover:bg-orange-600 text-white text-xs font-bold whitespace-nowrap transition cursor-pointer"
+            >
+              Stay Signed In
+            </button>
+          )}
+        </div>
+      )}
       {/* Mobile Navigation Header Tabs */}
       <div className="md:hidden bg-[#102A4C] text-white p-2 flex items-center justify-between overflow-x-auto gap-2 border-b border-slate-700">
         {[
@@ -739,6 +775,23 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
 
         {/* Current Cashier info footer & Customer Display shortcut */}
         <div className="p-3 border-t border-slate-800 bg-slate-900/60 space-y-2.5">
+          {onLockTillNow && (
+            <button
+              type="button"
+              onClick={onLockTillNow}
+              title="Log out and require 5-digit cashier PIN to resume"
+              className="w-full flex items-center justify-between gap-2 py-2 px-3 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <Lock className="w-3.5 h-3.5 text-[#F28C28]" />
+                <span>Lock Till</span>
+              </span>
+              <span className="text-[10px] font-semibold text-slate-400">
+                {formatAutoLockDuration(terminalSettings.auto_lock_minutes)}
+              </span>
+            </button>
+          )}
+
           <button
             onClick={onOpenCustomerDisplay}
             title={

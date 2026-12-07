@@ -103,6 +103,7 @@ const num = (v: unknown, fallback = 0): number => {
 interface ServerTenantRow {
   id: string;
   name: string;
+  phone?: string;
   currency: string;
   timezone: string;
   is_active: boolean;
@@ -113,11 +114,18 @@ function mapTenant(raw: Record<string, unknown>): ServerTenantRow {
   return {
     id: text(raw.id),
     name: text(raw.name, 'SamTill Shop'),
+    phone: optText(raw.phone),
     currency: text(raw.currency, 'GHS') || 'GHS',
     timezone: resolveTimeZone(optText(raw.timezone)),
     is_active: raw.is_active !== false,
     subscription_status: text(raw.subscription_status, 'active'),
   };
+}
+
+function resolveTenantOwnerPhone(tenant: ServerTenantRow | null): string {
+  if (!tenant?.phone) return '';
+  const check = normalizeGhanaPhone(tenant.phone);
+  return check.ok ? check.e164 : '';
 }
 
 function mapShift(raw: Record<string, unknown>): CashRegisterShift {
@@ -321,7 +329,7 @@ async function fetchTenant(db: CommerceConfig, tenantId: string): Promise<Server
   const rows = await selectRows<Record<string, unknown>>(
     db,
     'tenants',
-    `select=id,name,currency,timezone,is_active,subscription_status&id=eq.${encodeURIComponent(
+    `select=id,name,phone,currency,timezone,is_active,subscription_status&id=eq.${encodeURIComponent(
       tenantId,
     )}&limit=1`,
   );
@@ -342,13 +350,19 @@ export async function getSmsSettings(
     fetchTenant(db, tenantId),
   ]);
 
+  const ownerPhone = resolveTenantOwnerPhone(tenant);
+
   if (settingsRows[0]) {
-    return mapSettings(settingsRows[0]);
+    const mapped = mapSettings(settingsRows[0]);
+    if (!mapped.recipient_phone && ownerPhone) {
+      mapped.recipient_phone = ownerPhone;
+    }
+    return mapped;
   }
 
   return {
     tenant_id: tenantId,
-    recipient_phone: '',
+    recipient_phone: ownerPhone,
     shift_closing_enabled: false,
     daily_summary_enabled: false,
     monthly_summary_enabled: false,
@@ -1039,11 +1053,15 @@ export async function runScheduledSmsReports(params: {
 
   for (const rawSetting of settingRows) {
     const setting = mapSettings(rawSetting);
-    const phone = normalizeGhanaPhone(setting.recipient_phone);
-    if (!phone.ok) continue;
+    let phone = normalizeGhanaPhone(setting.recipient_phone);
 
     const tenant = await fetchTenant(db, setting.tenant_id);
     if (!tenant || !tenant.is_active || tenant.subscription_status === 'suspended') continue;
+
+    if (!phone.ok && tenant.phone) {
+      phone = normalizeGhanaPhone(tenant.phone);
+    }
+    if (!phone.ok) continue;
 
     const tz = setting.timezone || tenant.timezone || DEFAULT_BUSINESS_TIMEZONE;
     const localNow = getLocalTimeParts(now, tz);

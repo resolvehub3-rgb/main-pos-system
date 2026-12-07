@@ -194,3 +194,128 @@ test('logout clears the session so a subsequent login is required', async () => 
   const back = await db.login(email, 'session-password');
   assert.strictEqual(back.success, true, 'the same credentials regain access');
 });
+
+test('cashier 5-digit PIN issuance hashes PIN, rejects non-5-digit PINs, and blocks non-owner callers', async () => {
+  const ownerEmail = `pin_owner_${Date.now()}@example.com`;
+  const reg = db.register({
+    full_name: 'PIN Shop Owner',
+    email: ownerEmail,
+    phone: '+233 20 000 0010',
+    password: 'owner-strong-password',
+    role: 'shop_owner',
+    shop_name: 'PIN Test Mart',
+  });
+  assert.ok(reg.user?.tenant_id);
+  const tenantId = reg.user!.tenant_id!;
+
+  const cashier = db.addUser({
+    full_name: 'Ama Cashier',
+    email: `cashier_${Date.now()}@pin.samtill.internal`,
+    phone: '+233 20 000 0011',
+    role: 'cashier',
+    tenant_id: tenantId,
+    shop_name: 'PIN Test Mart',
+    is_active: true,
+  });
+
+  // Must reject 4-digit or 6-digit PINs
+  const tooShort = await db.setCashierPin(cashier.id, '1234');
+  assert.strictEqual(tooShort.ok, false);
+  const tooLong = await db.setCashierPin(cashier.id, '123456');
+  assert.strictEqual(tooLong.ok, false);
+
+  // Must reject assigning a cashier PIN to a shop_owner
+  const nonCashier = await db.setCashierPin(reg.user!.id, '48291');
+  assert.strictEqual(nonCashier.ok, false);
+
+  // Valid owner -> cashier 5-digit PIN assignment
+  const issued = await db.setCashierPin(cashier.id, '48291');
+  assert.strictEqual(issued.ok, true);
+  assert.ok(cashier.pin_hash?.startsWith('pbkdf2-sha256$'));
+  assert.strictEqual(cashier.pin, undefined, 'plaintext PIN must never remain on UserAccount');
+
+  // Cashier session must not be able to reset another cashier PIN
+  const otherCashier = db.addUser({
+    full_name: 'Kwame Cashier',
+    email: `cashier2_${Date.now()}@pin.samtill.internal`,
+    phone: '+233 20 000 0012',
+    role: 'cashier',
+    tenant_id: tenantId,
+    shop_name: 'PIN Test Mart',
+    is_active: true,
+  });
+  db.setCurrentUser(cashier);
+  const forbidden = await db.setCashierPin(otherCashier.id, '73915');
+  assert.strictEqual(forbidden.ok, false);
+});
+
+test('loginWithPin restricts access to active cashiers only and locks after 5 wrong attempts', async () => {
+  const ownerEmail = `pin_login_owner_${Date.now()}@example.com`;
+  const reg = db.register({
+    full_name: 'Lockout Shop Owner',
+    email: ownerEmail,
+    phone: '+233 20 000 0020',
+    password: 'owner-strong-password',
+    role: 'shop_owner',
+    shop_name: 'Lockout Mart',
+  });
+  const owner = reg.user!;
+  const tenantId = owner.tenant_id!;
+
+  const cashier = db.addUser({
+    full_name: 'Kofi Till',
+    email: `kofi_${Date.now()}@pin.samtill.internal`,
+    phone: '+233 20 000 0021',
+    role: 'cashier',
+    tenant_id: tenantId,
+    shop_name: 'Lockout Mart',
+    is_active: true,
+  });
+
+  const pinSet = await db.setCashierPin(cashier.id, '59283');
+  assert.strictEqual(pinSet.ok, true);
+  db.logout();
+
+  // Shop owner cannot use loginWithPin
+  const ownerAttempt = await db.loginWithPin(owner.id, '59283');
+  assert.strictEqual(ownerAttempt.success, false);
+  assert.match(ownerAttempt.message ?? '', /cashiers only/i);
+
+  // 5 wrong attempts trigger a 15-minute lockout
+  for (let i = 1; i <= 4; i += 1) {
+    const wrong = await db.loginWithPin(cashier.id, '00001');
+    assert.strictEqual(wrong.success, false);
+    assert.match(wrong.message ?? '', /attempt/i);
+  }
+  const fifthWrong = await db.loginWithPin(cashier.id, '00001');
+  assert.strictEqual(fifthWrong.success, false);
+  assert.match(fifthWrong.message ?? '', /locked/i);
+
+  // Even the valid PIN is rejected while locked
+  const lockedCorrect = await db.loginWithPin(cashier.id, '59283');
+  assert.strictEqual(lockedCorrect.success, false);
+  assert.match(lockedCorrect.message ?? '', /locked/i);
+
+  // Owner generating a new 5-digit PIN clears the lockout
+  db.setCurrentUser(owner);
+  const reset = await db.setCashierPin(cashier.id, '64819');
+  assert.strictEqual(reset.ok, true);
+  db.logout();
+
+  // Deactivated cashier cannot sign in even with the valid PIN
+  db.setCurrentUser(owner);
+  db.toggleUserStatus(cashier.id);
+  db.logout();
+  const inactiveAttempt = await db.loginWithPin(cashier.id, '64819');
+  assert.strictEqual(inactiveAttempt.success, false);
+  assert.match(inactiveAttempt.message ?? '', /deactivated/i);
+
+  // Reactivated cashier signs in with the 5-digit PIN straight into cashier role
+  db.setCurrentUser(owner);
+  db.toggleUserStatus(cashier.id);
+  db.logout();
+  const okAttempt = await db.loginWithPin(cashier.id, '64819');
+  assert.strictEqual(okAttempt.success, true);
+  assert.strictEqual(okAttempt.user?.role, 'cashier');
+});
+

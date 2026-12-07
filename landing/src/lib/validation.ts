@@ -1,21 +1,18 @@
+import {normalizeGhanaPhone} from '../../../src/lib/smsReporting.ts';
+
 /**
  * Registration and account form validation (pure).
  *
  * No framework, no environment, no network — this module only inspects the
  * strings a customer typed, so the exact rules are unit-tested in
- * tests/validation.test.ts.
+ * tests/account-logic.test.ts.
  *
  * Field rules mirror the commerce database schema (db/migrations/0001):
  *   - profiles.email    NOT NULL, format  ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
  *   - profiles.full_name nullable, 1..120 characters
- *   - profiles.phone    nullable, ~ '^\+?[0-9][0-9 ]{6,19}$'
+ *   - profiles.phone    ~ '^\+?[0-9][0-9 ]{6,19}$' (normalized to E.164 +233XXXXXXXXX)
  * Password length is a client-side rule only; the commerce Supabase project
  * enforces its own password policy server-side (never trust the browser).
- *
- * Only the fields the existing account model stores are collected: email,
- * password, full name and (optionally) a phone number. No shop details, no
- * ID numbers, no extra personal data — a website account is NOT a POS tenant
- * and does not activate a licence.
  */
 
 /** Same shape as the profiles.email CHECK constraint. */
@@ -73,12 +70,18 @@ export function validateFullName(value: string): string | null {
   return null;
 }
 
-/** Phone is optional; an empty value is valid. */
+/** Owner phone is required so it can be used for automated SMS alerts. */
 export function validatePhone(value: string): string | null {
   const phone = value.trim();
-  if (phone === '') return null;
-  if (!PHONE_PATTERN.test(phone)) {
-    return 'Enter a valid phone number, for example 024 123 4567.';
+  if (phone === '') {
+    return 'Enter the owner phone number for SMS alerts.';
+  }
+  const check = normalizeGhanaPhone(phone);
+  if (!check.ok) {
+    return check.error;
+  }
+  if (!PHONE_PATTERN.test(check.e164)) {
+    return 'Enter a valid Ghanaian phone number, for example 024 123 4567.';
   }
   return null;
 }

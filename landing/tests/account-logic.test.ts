@@ -127,10 +127,12 @@ test('validation: full name limits match the profiles schema (1..120)', () => {
   assertEqual(validateFullName('x'.repeat(120)), null);
 });
 
-test('validation: phone is optional but must match the DB pattern when given', () => {
-  assertEqual(validatePhone(''), null, 'optional field: empty is valid');
+test('validation: owner phone is required and must be a valid Ghanaian number', () => {
+  assert(validatePhone('') !== null, 'empty phone rejected');
+  assert(validatePhone('   ') !== null, 'whitespace-only phone rejected');
   assertEqual(validatePhone('024 123 4567'), null);
   assertEqual(validatePhone('+233241234567'), null);
+  assert(validatePhone('0141234567') !== null, 'invalid Ghana prefix rejected');
   assert(validatePhone('abc') !== null, 'letters rejected');
   assert(validatePhone('12345') !== null, 'too short rejected');
 });
@@ -223,10 +225,29 @@ test('registration: client-side validation runs before the provider is called', 
   assertEqual(calls.length, 0, 'provider untouched for invalid input');
 });
 
-test('registration without a session reports pending verification, never verified', async () => {
+test('registration: missing owner phone is rejected before the provider is called', async () => {
+  const {provider, calls} = baseProvider();
+  const result = await registerAccount(provider, {...VALID_INPUT, phone: ''});
+  assertEqual(result.status, 'invalid_input');
+  if (result.status === 'invalid_input') {
+    assert(Boolean(result.errors.phone), 'phone validation error present');
+  }
+  assertEqual(calls.length, 0, 'provider untouched when owner phone missing');
+});
+
+test('registration without a session reports pending verification and normalizes owner phone', async () => {
   const {provider} = baseProvider();
-  const result = await registerAccount(provider, VALID_INPUT, {emailRedirectTo: 'https://site/#/verify'});
+  let capturedData: Record<string, unknown> | undefined;
+  const spyProvider: AuthProvider = {
+    ...provider,
+    async signUp(input) {
+      capturedData = input.data;
+      return provider.signUp(input);
+    },
+  };
+  const result = await registerAccount(spyProvider, VALID_INPUT, {emailRedirectTo: 'https://site/#/verify'});
   assertEqual(result.status, 'pending_verification');
+  assertEqual(capturedData?.phone, '+233241234567', 'owner phone normalized to E.164 for SMS alerts');
   if (result.status === 'pending_verification') {
     assertEqual(result.email, 'owner@shop.com', 'email is trimmed');
     assert(result.message.includes('confirmation link'), 'tells the customer to open the email');

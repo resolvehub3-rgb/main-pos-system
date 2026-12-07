@@ -621,6 +621,44 @@ test('ensureOwnerShop provisions through the same idempotent RPC', async () => {
   assert.equal(calls.rpc[0].fn, 'create_tenant_with_owner');
 });
 
+test('signUpAndProvisionShop normalizes Ghanaian owner phone and seeds SMS alert recipient', async () => {
+  const upserts: Array<{ table: string; payload: unknown }> = [];
+  const { client, calls } = makeStub({
+    signUp: () => ({
+      data: { user: { id: 'uid-new', email: 'owner@shop.com' }, session: { access_token: 'tok' } },
+      error: null,
+    }),
+    rpc: () => ({ data: 'tenant-uuid-3', error: null }),
+  });
+
+  const baseFrom = client.from.bind(client);
+  client.from = (table: string) => {
+    const builder = baseFrom(table);
+    builder.upsert = (payload: unknown) => {
+      upserts.push({ table, payload });
+      return Promise.resolve({ data: [payload], error: null });
+    };
+    return builder;
+  };
+
+  const res = await signUpAndProvisionShop(client, {
+    email: 'owner@shop.com',
+    password: 'strong-password',
+    shopName: 'Osu Mart',
+    fullName: 'Ama Mensah',
+    phone: '024 555 0199',
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(calls.rpc[0].params?.p_owner_phone, '+233245550199');
+  assert.equal(upserts.length, 1);
+  assert.equal(upserts[0].table, 'sms_reporting_settings');
+  assert.deepEqual(upserts[0].payload, {
+    tenant_id: 'tenant-uuid-3',
+    recipient_phone: '+233245550199',
+  });
+});
+
 /* -------------------------------------------------------------------------- */
 /* Sign-out                                                                    */
 /* -------------------------------------------------------------------------- */

@@ -35,6 +35,10 @@ import {
   Tags,
   Upload,
   Store,
+  KeyRound,
+  Copy,
+  Check,
+  Lock,
 } from 'lucide-react';
 import {
   BarChart,
@@ -74,6 +78,12 @@ import { StockBookView } from './StockBookView';
 import { EditProductModal } from './EditProductModal';
 import { estimateStockDays, effectiveUnitCost, MOVEMENT_TYPE_LABELS, movementDelta } from '../lib/stockBook';
 import { canAdjustStock } from '../lib/permissions';
+import {
+  generateCashierPin,
+  generateInternalStaffPassword,
+  isValidCashierPin,
+} from '../lib/pinAuth';
+import { AUTO_LOCK_PRESETS, normalizeAutoLockMinutes } from '../lib/autoLock';
 
 interface ShopOwnerDashboardProps {
   currentTenant: Tenant;
@@ -326,9 +336,18 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
   const [staffRole, setStaffRole] = useState<'shop_owner' | 'cashier'>('cashier');
   const [staffPassword, setStaffPassword] = useState('');
   const [showStaffPassword, setShowStaffPassword] = useState(false);
+  const [staffPin, setStaffPin] = useState<string>(() => generateCashierPin());
+  const [pinCopied, setPinCopied] = useState(false);
   const [staffError, setStaffError] = useState('');
   const [staffSaving, setStaffSaving] = useState(false);
   const [staffCreatedMsg, setStaffCreatedMsg] = useState('');
+  const [issuedCashierCreds, setIssuedCashierCreds] = useState<{
+    name: string;
+    pin: string;
+    note?: string;
+  } | null>(null);
+  const [copiedBannerPin, setCopiedBannerPin] = useState(false);
+  const [resettingPinId, setResettingPinId] = useState<string | null>(null);
   const [staffRemovedMsg, setStaffRemovedMsg] = useState('');
 
   // Sales page filters — re-derived live as sales land.
@@ -600,7 +619,38 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
     setShowAddExpenseModal(false);
   };
 
+  const openAddStaffModal = () => {
+    setStaffError('');
+    setStaffName('');
+    setStaffEmail('');
+    setStaffPhone('+233 ');
+    setStaffRole('cashier');
+    setStaffPassword('');
+    setShowStaffPassword(false);
+    setStaffPin(generateCashierPin());
+    setPinCopied(false);
+    setShowAddStaffModal(true);
+  };
+
+  const handleCopyPin = async (pin: string, target: 'modal' | 'banner') => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(pin);
+      if (target === 'modal') {
+        setPinCopied(true);
+        window.setTimeout(() => setPinCopied(false), 2000);
+      } else {
+        setCopiedBannerPin(true);
+        window.setTimeout(() => setCopiedBannerPin(false), 2000);
+      }
+    } catch {
+      // Clipboard blocked — owner can still read the visible 5-digit PIN.
+    }
+  };
+
   // Provision the online Auth identity before showing a successful local save.
+  // Cashiers authenticate exclusively with an owner-generated 5-digit PIN;
+  // store managers / owners keep email + password login.
   const handleCreateStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     setStaffError('');
@@ -611,22 +661,36 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
       return;
     }
 
-    if (staffPassword.length < 6) {
+    const isCashier = staffRole === 'cashier';
+    const cleanPin = staffPin.trim();
+    if (isCashier) {
+      if (!isValidCashierPin(cleanPin)) {
+        setStaffError('Cashier PIN must be exactly 5 digits (0–9).');
+        return;
+      }
+    } else if (staffPassword.length < 6) {
       setStaffError('Create a password with at least 6 characters.');
       return;
     }
 
-    const email =
-      staffEmail.trim().toLowerCase() ||
-      `${name.toLowerCase().replace(/[^a-z0-9]+/g, '')}@${currentTenant.slug}.com`;
+    const existingUsers = db.getUsers();
+    const safeTenantSlug =
+      currentTenant.slug.toLowerCase().replace(/[^a-z0-9-]+/g, '').replace(/^-|-$/g, '') ||
+      'samtill-shop';
+    const baseLocal = name.toLowerCase().replace(/[^a-z0-9]+/g, '') || 'cashier';
 
-    const duplicate = db
-      .getUsers()
-      .find((u) => u.email.toLowerCase() === email);
-    if (duplicate) {
+    let email = staffEmail.trim().toLowerCase();
+    if (!email) {
+      email = `${baseLocal}@${safeTenantSlug}.com`;
+      if (existingUsers.some((u) => u.email.toLowerCase() === email)) {
+        email = `${baseLocal}.${Date.now().toString(36).slice(-4)}@${safeTenantSlug}.com`;
+      }
+    } else if (existingUsers.some((u) => u.email.toLowerCase() === email)) {
       setStaffError('That login email is already in use. Please use a different one.');
       return;
     }
+
+    const internalPassword = isCashier ? generateInternalStaffPassword() : staffPassword;
 
     setStaffSaving(true);
     try {
@@ -635,7 +699,7 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
         fullName: name,
         email,
         phone: staffPhone.trim(),
-        password: staffPassword,
+        password: internalPassword,
         role: staffRole,
       });
       if (!provisioned.ok) {
@@ -644,7 +708,11 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
       }
 
       const created = db.addUser({
-        ...(provisioned.userId ? { id: provisioned.userId } : { password: staffPassword }),
+        ...(provisioned.userId
+          ? { id: provisioned.userId }
+          : isCashier
+            ? {}
+            : { password: staffPassword }),
         tenant_id: currentTenant.id,
         shop_name: currentTenant.name,
         full_name: name,
@@ -654,16 +722,55 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
         is_active: true,
       });
 
+      if (isCashier) {
+        const pinResult = await db.setCashierPin(created.id, cleanPin);
+        if (!pinResult.ok) {
+          setStaffError(pinResult.message || 'Could not assign the 5-digit cashier PIN.');
+          return;
+        }
+        setStaffCreatedMsg('');
+        setIssuedCashierCreds({
+          name: created.full_name,
+          pin: cleanPin,
+          note:
+            pinResult.syncedRemote === false && db.getConfig().url
+              ? 'Saved on this till (will verify locally while offline).'
+              : undefined,
+        });
+      } else {
+        setIssuedCashierCreds(null);
+        setStaffCreatedMsg(`${created.full_name} can now sign in with ${created.email}`);
+      }
+
       setStaffName('');
       setStaffEmail('');
       setStaffPhone('+233 ');
       setStaffRole('cashier');
       setStaffPassword('');
       setShowStaffPassword(false);
-      setStaffCreatedMsg(`${created.full_name} can now sign in with ${created.email}`);
+      setStaffPin(generateCashierPin());
       setShowAddStaffModal(false);
     } finally {
       setStaffSaving(false);
+    }
+  };
+
+  const handleResetCashierPin = async (staff: UserAccount) => {
+    if (staff.role !== 'cashier' || resettingPinId) return;
+    setResettingPinId(staff.id);
+    try {
+      const nextPin = generateCashierPin();
+      const res = await db.setCashierPin(staff.id, nextPin);
+      if (res.ok) {
+        setStaffCreatedMsg('');
+        setIssuedCashierCreds({
+          name: staff.full_name,
+          pin: nextPin,
+          note: 'Previous PIN replaced immediately.',
+        });
+      }
+    } finally {
+      setResettingPinId(null);
     }
   };
 
@@ -1709,7 +1816,7 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                 <p className="text-xs text-slate-500">Manage cashier credentials and shift permissions</p>
               </div>
               <button
-                onClick={() => setShowAddStaffModal(true)}
+                onClick={openAddStaffModal}
                 className="flex items-center gap-1.5 bg-[#F28C28] hover:bg-orange-600 text-white px-4 py-2 rounded-xl text-xs font-bold transition shadow-md shadow-orange-500/20"
               >
                 <Plus className="w-4 h-4" />
@@ -1717,7 +1824,45 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
               </button>
             </div>
 
-            {/* Real-time confirmation after a cashier is created */}
+            {/* Newly generated 5-digit cashier PIN banner */}
+            {issuedCashierCreds && (
+              <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-xs">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <KeyRound className="w-4 h-4 text-emerald-700" />
+                    <span className="font-bold">
+                      5-Digit Cashier POS PIN for {issuedCashierCreds.name}:
+                    </span>
+                    <span className="px-3 py-1 bg-white border border-emerald-300 rounded-lg font-mono font-black text-base tracking-[0.3em] text-slate-900 select-all">
+                      {issuedCashierCreds.pin}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-700 font-medium">
+                    Share this 5-digit PIN with {issuedCashierCreds.name}. Cashiers use only this PIN on the login screen to access the Cashier POS till.
+                    {issuedCashierCreds.note ? ` ${issuedCashierCreds.note}` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPin(issuedCashierCreds.pin, 'banner')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-800 rounded-lg font-bold transition"
+                  >
+                    {copiedBannerPin ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedBannerPin ? 'Copied' : 'Copy PIN'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIssuedCashierCreds(null)}
+                    className="px-2.5 py-1.5 text-emerald-700 hover:text-emerald-950 font-bold"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Real-time confirmation after a manager/owner is created */}
             {staffCreatedMsg && (
               <div className="mb-4 flex items-center justify-between gap-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 text-xs font-semibold">
                 <span>{staffCreatedMsg} — password set, ready to sign in.</span>
@@ -1749,7 +1894,7 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                   <tr className="border-b border-slate-100 text-slate-400 font-semibold">
                     <th className="pb-3">Staff Name</th>
                     <th className="pb-3">Role</th>
-                    <th className="pb-3">Email</th>
+                    <th className="pb-3">POS Access / Login</th>
                     <th className="pb-3">Phone</th>
                     <th className="pb-3">Status</th>
                     <th className="pb-3 text-right">Actions</th>
@@ -1764,7 +1909,16 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                           {s.role.replace('_', ' ')}
                         </span>
                       </td>
-                      <td className="py-3 text-slate-500">{s.email}</td>
+                      <td className="py-3 text-slate-500">
+                        {s.role === 'cashier' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 font-bold text-[11px]">
+                            <KeyRound className="w-3 h-3" />
+                            5-Digit POS PIN Only
+                          </span>
+                        ) : (
+                          s.email
+                        )}
+                      </td>
                       <td className="py-3 text-slate-500">{s.phone}</td>
                       <td className="py-3">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
@@ -1773,6 +1927,16 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                       </td>
                       <td className="py-3 text-right">
                         <div className="flex items-center justify-end gap-3">
+                          {s.role === 'cashier' && (
+                            <button
+                              type="button"
+                              disabled={resettingPinId === s.id}
+                              onClick={() => void handleResetCashierPin(s)}
+                              className="text-[#102A4C] font-bold hover:underline disabled:opacity-50"
+                            >
+                              {resettingPinId === s.id ? 'Generating…' : 'New 5-Digit PIN'}
+                            </button>
+                          )}
                           <button
                             onClick={() => db.toggleUserStatus(s.id)}
                             className="text-[#F28C28] font-bold hover:underline"
@@ -2103,6 +2267,35 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                 />
               </div>
 
+              {/* Cashier POS Auto-Lock on inactivity */}
+              <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <Lock className="w-4 h-4 mt-0.5 text-[#F28C28] flex-shrink-0" />
+                  <div>
+                    <h4 className="font-bold text-slate-800">Cashier POS Auto-Lock</h4>
+                    <p className="text-[11px] text-slate-500">
+                      Automatically logs out inactive cashiers on the till and requires their 5-digit PIN to resume.
+                    </p>
+                  </div>
+                </div>
+                <select
+                  aria-label="Cashier POS Auto-Lock timeout"
+                  value={String(normalizeAutoLockMinutes(terminalSettings.auto_lock_minutes))}
+                  onChange={(e) =>
+                    updateTerminalSettings({
+                      auto_lock_minutes: normalizeAutoLockMinutes(Number(e.target.value)),
+                    })
+                  }
+                  className="sm:w-52 p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-800 text-xs flex-shrink-0"
+                >
+                  {AUTO_LOCK_PRESETS.map((preset) => (
+                    <option key={preset.value} value={String(preset.value)}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Receipt output path — browser dialog vs. direct thermal printer */}
               <div className="pt-3 border-t border-slate-100">
                 <label className="block font-bold text-slate-800 mb-1.5">Receipt Output</label>
@@ -2356,6 +2549,7 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
               tenantId={currentTenant.id}
               businessName={currentTenant.name}
               initialTimezone={currentTenant.timezone}
+              ownerPhone={currentUser.phone || currentTenant.phone}
             />
           )}
           </div>
@@ -2644,9 +2838,32 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100">
               <h3 className="text-base font-black text-slate-900 mb-1">Add Cashier / Staff</h3>
-              <p className="text-xs text-slate-500 mb-4">Grant checkout permissions for {currentTenant.name}</p>
+              <p className="text-xs text-slate-500 mb-4">
+                {staffRole === 'cashier'
+                  ? `Generate a 5-digit POS PIN for ${currentTenant.name} cashier till access only`
+                  : `Grant store manager login access for ${currentTenant.name}`}
+              </p>
 
               <form onSubmit={handleCreateStaff} className="space-y-3 text-xs font-medium text-slate-700">
+                <div>
+                  <label className="block font-bold mb-1">Role</label>
+                  <select
+                    value={staffRole}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as typeof staffRole;
+                      setStaffRole(nextRole);
+                      setStaffError('');
+                      if (nextRole === 'cashier') {
+                        setStaffPin(generateCashierPin());
+                      }
+                    }}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
+                  >
+                    <option value="cashier">Cashier (5-Digit PIN POS Access Only)</option>
+                    <option value="shop_owner">Store Manager / Owner (Email & Password)</option>
+                  </select>
+                </div>
+
                 <div>
                   <label className="block font-bold mb-1">Staff Full Name *</label>
                   <input
@@ -2660,21 +2877,6 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-bold mb-1">Login Email</label>
-                  <input
-                    type="email"
-                    placeholder={`auto: ${staffName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '') || 'cashiername'}@${currentTenant.slug}.com`}
-                    value={staffEmail}
-                    onChange={(e) => {
-                      setStaffEmail(e.target.value);
-                      if (staffError) setStaffError('');
-                    }}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-medium text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-1">Leave blank to generate one from the staff name.</p>
-                </div>
-
-                <div>
                   <label className="block font-bold mb-1">Phone</label>
                   <input
                     type="text"
@@ -2684,47 +2886,103 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                   />
                 </div>
 
-                {/* Owner-created password for the cashier login */}
-                <div>
-                  <label className="block font-bold mb-1">Create Password *</label>
-                  <div className="relative">
-                    <input
-                      type={showStaffPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      placeholder="Minimum 6 characters"
-                      value={staffPassword}
-                      onChange={(e) => {
-                        setStaffPassword(e.target.value);
-                        if (staffError) setStaffError('');
-                      }}
-                      className="w-full p-2.5 pr-10 bg-slate-50 border border-slate-300 rounded-xl font-semibold text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowStaffPassword((v) => !v)}
-                      aria-label={showStaffPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition"
-                    >
-                      {showStaffPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                  <p className="text-[10px] text-slate-400 mt-1">
-                    The cashier signs in with this email and password.
-                  </p>
-                </div>
+                {staffRole === 'cashier' ? (
+                  <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="font-bold text-amber-950 flex items-center gap-1.5">
+                        <KeyRound className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Generated 5-Digit Cashier PIN *</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStaffPin(generateCashierPin());
+                          setPinCopied(false);
+                          setStaffError('');
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 hover:text-amber-950 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Generate New PIN</span>
+                      </button>
+                    </div>
 
-                <div>
-                  <label className="block font-bold mb-1">Role</label>
-                  <select
-                    value={staffRole}
-                    onChange={(e) => setStaffRole(e.target.value as typeof staffRole)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
-                  >
-                    <option value="cashier">Cashier</option>
-                    <option value="shop_owner">Store Manager / Owner</option>
-                  </select>
-                </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={5}
+                        required
+                        value={staffPin}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, '').slice(0, 5);
+                          setStaffPin(digits);
+                          if (staffError) setStaffError('');
+                        }}
+                        className="w-full py-2.5 px-3 bg-white border border-amber-300 rounded-xl font-mono font-black text-lg tracking-[0.4em] text-center text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyPin(staffPin, 'modal')}
+                        className="shrink-0 inline-flex items-center gap-1 px-3 py-2.5 bg-white border border-amber-300 hover:bg-amber-100 rounded-xl font-bold text-amber-900 transition"
+                      >
+                        {pinCopied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                        <span>{pinCopied ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-amber-900/80 leading-relaxed">
+                      Cashiers sign in with this 5-digit PIN only to open the Cashier POS checkout screen.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block font-bold mb-1">Login Email</label>
+                      <input
+                        type="email"
+                        placeholder={`auto: ${staffName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '') || 'manager'}@${currentTenant.slug}.com`}
+                        value={staffEmail}
+                        onChange={(e) => {
+                          setStaffEmail(e.target.value);
+                          if (staffError) setStaffError('');
+                        }}
+                        className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-medium text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
+                      />
+                      <p className="text-[10px] text-slate-400 mt-1">
+                        Leave blank to generate one from the staff name.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block font-bold mb-1">Create Password *</label>
+                      <div className="relative">
+                        <input
+                          type={showStaffPassword ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          placeholder="Minimum 6 characters"
+                          value={staffPassword}
+                          onChange={(e) => {
+                            setStaffPassword(e.target.value);
+                            if (staffError) setStaffError('');
+                          }}
+                          className="w-full p-2.5 pr-10 bg-slate-50 border border-slate-300 rounded-xl font-semibold text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowStaffPassword((v) => !v)}
+                          aria-label={showStaffPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition"
+                        >
+                          {showStaffPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      <p className="text-[10px] text-slate-400 mt-1">
+                        Store managers sign in with this email and password.
+                      </p>
+                    </div>
+                  </>
+                )}
 
                 {/* Inline validation error — no alerts, no thrown errors */}
                 {staffError && (
@@ -2750,7 +3008,11 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                     disabled={staffSaving}
                     className="px-5 py-2 bg-[#F28C28] hover:bg-orange-600 text-white font-extrabold rounded-xl shadow-md transition disabled:opacity-50"
                   >
-                    {staffSaving ? 'Creating login…' : 'Save Cashier'}
+                    {staffSaving
+                      ? 'Creating…'
+                      : staffRole === 'cashier'
+                        ? 'Save Cashier & 5-Digit PIN'
+                        : 'Save Manager'}
                   </button>
                 </div>
               </form>

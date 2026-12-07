@@ -7,6 +7,7 @@
  */
 
 import type {SupabaseClient} from '@supabase/supabase-js';
+import {normalizeGhanaPhone} from '../../../src/lib/smsReporting.ts';
 
 export interface ShopProvisionOverrides {
   shopName?: string;
@@ -67,7 +68,9 @@ export async function ensureProvisionedShop(
 
     const shopAddress = cleanStr(overrides.shopAddress) || cleanStr(meta.shop_address) || null;
     const ownerName = cleanStr(overrides.fullName) || cleanStr(meta.full_name) || null;
-    const ownerPhone = cleanStr(overrides.phone) || cleanStr(meta.phone) || null;
+    const rawOwnerPhone = cleanStr(overrides.phone) || cleanStr(meta.phone);
+    const phoneCheck = rawOwnerPhone ? normalizeGhanaPhone(rawOwnerPhone) : null;
+    const ownerPhone = phoneCheck?.ok ? phoneCheck.e164 : rawOwnerPhone || null;
 
     const {data: tenantId, error: rpcError} = await client.rpc('create_tenant_with_owner', {
       p_shop_name: shopName,

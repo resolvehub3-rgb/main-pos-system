@@ -1,5 +1,7 @@
+import {getOsDisplayName} from '../../../src/lib/pwa.ts';
 import {PLATFORM_INSTALL_GUIDES} from '../../../src/lib/pwaInstall.ts';
 import SmartInstallControl from '../components/SmartInstallControl';
+import {useUserOs} from '../components/SmartInstallButton';
 import {Reveal} from '../components/Reveal';
 import {navigateMarketing} from '../lib/marketingRoute';
 
@@ -8,10 +10,87 @@ interface DownloadPageProps {
 }
 
 export default function DownloadPage({onNavigate}: DownloadPageProps) {
+  const os = useUserOs();
+  const isWindows = os === 'windows';
   const go = (path: string) => {
     if (onNavigate) onNavigate(path);
     else navigateMarketing(path);
   };
+
+  const windowsCard = (
+    <Reveal delayMs={60}>
+      <div className="mt-6 rounded-2xl border border-amber-200 bg-white p-6 shadow-sm sm:p-8">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <span className="inline-flex items-center rounded-full bg-amber-100 px-3 py-1 text-xs font-bold uppercase tracking-wide text-amber-800">
+              Cashier Counter PC · Windows 10 / 11 (.exe)
+            </span>
+            <h2 className="mt-2.5 text-xl font-extrabold text-navy-900">
+              SamTillPOS.exe — Windows Desktop Installer
+            </h2>
+            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600">
+              {isWindows
+                ? 'Register and sign in to download the official Windows installer. Built-in ESC/POS receipt printing, automatic cash drawer kick, and secondary customer screen work out of the box — no terminal commands required.'
+                : `SamTillPOS.exe requires a Windows 10/11 PC (detected: ${getOsDisplayName(os)}). Open this page on your Windows counter computer to register and download it.`}
+            </p>
+          </div>
+          {isWindows ? (
+            <div className="flex flex-wrap gap-3">
+              <a
+                href="#/register"
+                onClick={() => go('/register')}
+                className="inline-flex shrink-0 items-center justify-center rounded-full bg-amber-700 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-amber-800"
+              >
+                Register to Download .exe
+              </a>
+              <a
+                href="#/account"
+                onClick={() => go('/account')}
+                className="inline-flex shrink-0 items-center justify-center rounded-full border-2 border-navy-900 px-5 py-3 text-sm font-bold text-navy-900 transition-colors hover:border-amber-700 hover:text-amber-700"
+              >
+                My Account Download →
+              </a>
+            </div>
+          ) : (
+            <div className="shrink-0 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-900">
+              Available on Windows PCs Only (.exe)
+            </div>
+          )}
+        </div>
+      </div>
+    </Reveal>
+  );
+
+  const mobilePwaCard = (
+    <Reveal delayMs={80}>
+      <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+        <div className="flex flex-col gap-4 border-b border-slate-100 pb-6 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <span className="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-xs font-bold uppercase tracking-wide text-slate-700">
+              Shop Owners &amp; Super-Admins · Mobile &amp; Web PWA
+            </span>
+            <h2 className="mt-2.5 text-xl font-extrabold text-navy-900">
+              Install PWA on Phone, Tablet, or Laptop
+            </h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Update products, monitor live sales, and manage accounts from your mobile device. Both
+              the Windows desktop app and Mobile PWA sync to the exact same store data.
+            </p>
+          </div>
+          <a
+            href="/app/login"
+            className="inline-flex shrink-0 items-center justify-center rounded-full bg-navy-900 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-navy-800"
+          >
+            Open POS / Owner Login
+          </a>
+        </div>
+
+        <div className="mt-6">
+          <SmartInstallControl variant="card" onNavigate={go} showGuideInline />
+        </div>
+      </div>
+    </Reveal>
+  );
 
   return (
     <section className="bg-slate-50 py-16 lg:py-24">
@@ -31,70 +110,19 @@ export default function DownloadPage({onNavigate}: DownloadPageProps) {
           </p>
         </Reveal>
 
-        <Reveal delayMs={60}>
-          <div className="mt-10 rounded-2xl border border-amber-200 bg-white p-6 shadow-sm sm:p-8">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <span className="inline-flex items-center rounded-full bg-amber-100 px-3 py-1 text-xs font-bold uppercase tracking-wide text-amber-800">
-                  Cashier Counter PC · Windows 10 / 11 (.exe)
-                </span>
-                <h2 className="mt-2.5 text-xl font-extrabold text-navy-900">
-                  SamTillPOS.exe — Windows Desktop Installer
-                </h2>
-                <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-600">
-                  Register and sign in to download the official Windows installer. Built-in ESC/POS
-                  receipt printing, automatic cash drawer kick, and secondary customer screen work
-                  out of the box — no terminal commands required.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-3">
-                <a
-                  href="#/register"
-                  onClick={() => go('/register')}
-                  className="inline-flex shrink-0 items-center justify-center rounded-full bg-amber-700 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-amber-800"
-                >
-                  Register to Download .exe
-                </a>
-                <a
-                  href="#/account"
-                  onClick={() => go('/account')}
-                  className="inline-flex shrink-0 items-center justify-center rounded-full border-2 border-navy-900 px-5 py-3 text-sm font-bold text-navy-900 transition-colors hover:border-amber-700 hover:text-amber-700"
-                >
-                  My Account Download →
-                </a>
-              </div>
-            </div>
-          </div>
-        </Reveal>
-
-        <Reveal delayMs={80}>
-          <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-            <div className="flex flex-col gap-4 border-b border-slate-100 pb-6 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <span className="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-xs font-bold uppercase tracking-wide text-slate-700">
-                  Shop Owners &amp; Super-Admins · Mobile &amp; Web PWA
-                </span>
-                <h2 className="mt-2.5 text-xl font-extrabold text-navy-900">
-                  Install PWA on Phone, Tablet, or Laptop
-                </h2>
-                <p className="mt-1 text-sm text-slate-600">
-                  Update products, monitor live sales, and manage accounts from your mobile device.
-                  Both the Windows desktop app and Mobile PWA sync to the exact same store data.
-                </p>
-              </div>
-              <a
-                href="/app/login"
-                className="inline-flex shrink-0 items-center justify-center rounded-full bg-navy-900 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-navy-800"
-              >
-                Open POS / Owner Login
-              </a>
-            </div>
-
-            <div className="mt-6">
-              <SmartInstallControl variant="card" onNavigate={go} showGuideInline />
-            </div>
-          </div>
-        </Reveal>
+        <div className="mt-4">
+          {isWindows ? (
+            <>
+              {windowsCard}
+              {mobilePwaCard}
+            </>
+          ) : (
+            <>
+              {mobilePwaCard}
+              {windowsCard}
+            </>
+          )}
+        </div>
 
         <Reveal delayMs={140} className="mt-14">
           <h2 className="text-2xl font-extrabold tracking-tight text-navy-900">

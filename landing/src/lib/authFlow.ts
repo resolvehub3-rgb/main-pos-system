@@ -15,6 +15,7 @@
  * - Passwords travel to the provider over HTTPS and are never stored here.
  */
 
+import {normalizeGhanaPhone} from '../../../src/lib/smsReporting.ts';
 import {
   validateEmail,
   validateNewPassword,
@@ -226,12 +227,15 @@ export async function registerAccount(
     return {status: 'invalid_input', errors};
   }
 
+  const phoneCheck = normalizeGhanaPhone(input.phone);
+  const normalizedPhone = phoneCheck.ok ? phoneCheck.e164 : input.phone.trim();
+
   let response;
   try {
     response = await provider.signUp({
       email: input.email.trim(),
       password: input.password,
-      data: {full_name: input.fullName.trim(), ...(input.phone.trim() ? {phone: input.phone.trim()} : {})},
+      data: {full_name: input.fullName.trim(), phone: normalizedPhone},
       options: options.emailRedirectTo ? {emailRedirectTo: options.emailRedirectTo} : undefined,
     });
   } catch {

@@ -38,11 +38,14 @@ import {
   openCustomerDisplayWindow,
 } from './lib/dualScreen';
 import { getDualScreenSettings, useDualScreenSettings } from './lib/dualScreenSettings';
+import { useTerminalSettings } from './lib/terminalSettings';
+import { autoLockTimeoutMs, evaluateInactivity, normalizeAutoLockMinutes } from './lib/autoLock';
 import { isStandalone } from './lib/pwa';
 import { tryMaximizeWindow } from './lib/windowMaximize';
 import { clearActiveCart, loadActiveCart, saveActiveCart } from './lib/cartPersist';
 import { initSmsOutboxAutoFlush } from './lib/smsClient';
 import { ArrowLeft, Store } from 'lucide-react';
+import type { AutoLockNotice } from './components/AuthPage';
 
 export default function App() {
   // Authentication & Current User Session
@@ -66,9 +69,13 @@ export default function App() {
   // A sign-out the operator asked for that is being held until the open shift
   // is counted and closed (see handleLogout / the gate effect below).
   const [pendingSignOut, setPendingSignOut] = useState<boolean>(false);
+  const [autoLockContext, setAutoLockContext] = useState<AutoLockNotice | null>(null);
+  const [idleWarningSeconds, setIdleWarningSeconds] = useState<number | null>(null);
+  const lastActivityAtRef = useRef<number>(Date.now());
 
-  // Dual-screen / kiosk preferences for this device (owner-configured).
+  // Dual-screen / kiosk & terminal preferences for this device (owner-configured).
   const dualScreenSettings = useDualScreenSettings();
+  const terminalSettings = useTerminalSettings();
   // Whether the till window is currently in full-screen (kiosk) mode.
   // Full-screen (kiosk) activation is no longer used: SamTill opens as a
   // maximized standalone PWA window with the native Windows title bar and
@@ -337,9 +344,48 @@ export default function App() {
     // mounts on the Login tab. Without this the tab could fall back to
     // Register for anyone whose first visit was the /register deep link.
     syncAuthUrl(null);
+    setActiveReceipt(null);
+    setShowCustomerDisplay(false);
+    setCart([]);
+    setAutoLockContext(null);
+    setIdleWarningSeconds(null);
     setCurrentUser(null);
     setShopOwnerViewingPOS(false);
     setPendingSignOut(false);
+  };
+
+  /**
+   * Auto-Lock / Lock Till logout: genuinely ends the authenticated session
+   * (`db.logout()` + `currentUser = null`) so the cashier must re-enter their
+   * 5-digit PIN to resume, while leaving an open drawer shift and saved active
+   * cart intact for when they unlock.
+   */
+  const performAutoLockLogout = (reason: 'inactivity' | 'manual' = 'inactivity') => {
+    const lockingUser = currentUser;
+    const configuredMinutes = normalizeAutoLockMinutes(terminalSettings.auto_lock_minutes);
+    if (lockingUser?.tenant_id) {
+      saveActiveCart(lockingUser.tenant_id, lockingUser.id, cart);
+    }
+    db.logout();
+    syncAuthUrl(null);
+    setActiveReceipt(null);
+    setShowCustomerDisplay(false);
+    setPendingSignOut(false);
+    setIdleWarningSeconds(null);
+    setCart([]);
+    setShopOwnerViewingPOS(false);
+    setAutoLockContext(
+      lockingUser
+        ? {
+            cashierId: lockingUser.role === 'cashier' ? lockingUser.id : undefined,
+            cashierName: lockingUser.full_name,
+            minutes: configuredMinutes,
+            reason,
+            lockedAt: new Date().toISOString(),
+          }
+        : null,
+    );
+    setCurrentUser(null);
   };
 
   // The close-shift controls live on the POS screen, so the gate applies only
@@ -366,6 +412,82 @@ export default function App() {
     if (pendingSignOut && !signOutBlocked) performLogout();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingSignOut, signOutBlocked]);
+
+  const resetIdleActivity = React.useCallback(() => {
+    lastActivityAtRef.current = Date.now();
+    setIdleWarningSeconds(null);
+  }, []);
+
+  // Cashier POS Auto-Lock inactivity monitor
+  useEffect(() => {
+    if (!posScreenOpen || !currentUser) {
+      setIdleWarningSeconds(null);
+      return;
+    }
+
+    const timeoutMs = autoLockTimeoutMs(terminalSettings.auto_lock_minutes);
+    if (timeoutMs <= 0) {
+      setIdleWarningSeconds(null);
+      return;
+    }
+
+    lastActivityAtRef.current = Date.now();
+    setIdleWarningSeconds(null);
+
+    let lastMoveStamp = 0;
+    const onUserActivity = () => {
+      lastActivityAtRef.current = Date.now();
+      setIdleWarningSeconds((prev) => (prev !== null ? null : prev));
+    };
+    const onPointerMove = () => {
+      const now = Date.now();
+      if (now - lastMoveStamp < 1000) return;
+      lastMoveStamp = now;
+      onUserActivity();
+    };
+
+    const checkIdle = () => {
+      const status = evaluateInactivity(lastActivityAtRef.current, Date.now(), timeoutMs);
+      if (status.expired) {
+        performAutoLockLogout('inactivity');
+        return;
+      }
+      if (status.warning) {
+        setIdleWarningSeconds(Math.max(1, Math.ceil(status.remainingMs / 1000)));
+      } else {
+        setIdleWarningSeconds((prev) => (prev !== null ? null : prev));
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'mousedown',
+      'keydown',
+      'touchstart',
+      'wheel',
+      'input',
+      'change',
+    ];
+    for (const evt of events) {
+      window.addEventListener(evt, onUserActivity, { passive: true });
+    }
+    window.addEventListener('mousemove', onPointerMove, { passive: true });
+    window.addEventListener('focus', checkIdle);
+    document.addEventListener('visibilitychange', checkIdle);
+
+    const intervalId = window.setInterval(checkIdle, 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      for (const evt of events) {
+        window.removeEventListener(evt, onUserActivity);
+      }
+      window.removeEventListener('mousemove', onPointerMove);
+      window.removeEventListener('focus', checkIdle);
+      document.removeEventListener('visibilitychange', checkIdle);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [posScreenOpen, currentUser?.id, terminalSettings.auto_lock_minutes]);
 
   // ---------------------------------------------------------------------------
   // Dual-screen window control (customer display on monitor 2)
@@ -565,10 +687,16 @@ export default function App() {
     return (
       <AuthPage
         initialTab={authTab}
+        autoLockNotice={autoLockContext}
         onLoginSuccess={(user) => {
+          setAutoLockContext(null);
+          setIdleWarningSeconds(null);
           setCurrentUser(user);
           if (user.tenant_id) {
             setSelectedShopId(user.tenant_id);
+            setCart(loadActiveCart(user.tenant_id, user.id, db.getProducts()));
+          } else {
+            setCart([]);
           }
         }}
       />
@@ -661,6 +789,9 @@ export default function App() {
               activeShift={activeShift}
               pendingSignOut={pendingSignOut}
               onCancelSignOut={() => setPendingSignOut(false)}
+              idleWarningSeconds={idleWarningSeconds}
+              onDismissIdleWarning={resetIdleActivity}
+              onLockTillNow={() => performAutoLockLogout('manual')}
               onCompleteSale={handleCompleteSale}
               onPrintLastReceipt={(sale, opts) =>
                 setActiveReceipt({ sale, autoPrint: Boolean(opts?.autoPrint) })
@@ -694,6 +825,9 @@ export default function App() {
             activeShift={activeShift}
             pendingSignOut={pendingSignOut}
             onCancelSignOut={() => setPendingSignOut(false)}
+            idleWarningSeconds={idleWarningSeconds}
+            onDismissIdleWarning={resetIdleActivity}
+            onLockTillNow={() => performAutoLockLogout('manual')}
             onCompleteSale={handleCompleteSale}
             onPrintLastReceipt={(sale, opts) =>
               setActiveReceipt({ sale, autoPrint: Boolean(opts?.autoPrint) })

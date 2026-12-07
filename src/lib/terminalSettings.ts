@@ -5,6 +5,7 @@
  * so a change made in the owner dashboard applies to every open till instantly.
  */
 import { useEffect, useState } from 'react';
+import { DEFAULT_AUTO_LOCK_MINUTES, normalizeAutoLockMinutes } from './autoLock';
 
 /**
  * How a receipt reaches paper.
@@ -21,6 +22,11 @@ export interface TerminalSettings {
   beep_enabled: boolean;
   auto_print_receipt: boolean;
   till_id: string;
+  /**
+   * Minutes of Cashier POS inactivity before automatically logging out and
+   * requiring the cashier's 5-digit PIN to resume (`0` = Off).
+   */
+  auto_lock_minutes: number;
   /** Receipt output path. See {@link PrintMethod}. */
   print_method: PrintMethod;
   /**
@@ -43,6 +49,7 @@ const DEFAULT_SETTINGS: TerminalSettings = {
   beep_enabled: true,
   auto_print_receipt: true,
   till_id: 'POS-ACCRA-TILL-01',
+  auto_lock_minutes: DEFAULT_AUTO_LOCK_MINUTES,
   print_method: 'auto',
   bridge_printer: '',
   cash_drawer_enabled: true,
@@ -59,7 +66,12 @@ function readFromStorage(): TerminalSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<TerminalSettings>) };
+    const parsed = JSON.parse(raw) as Partial<TerminalSettings>;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      auto_lock_minutes: normalizeAutoLockMinutes(parsed.auto_lock_minutes),
+    };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -76,7 +88,11 @@ export function getTerminalSettings(): TerminalSettings {
 }
 
 export function updateTerminalSettings(patch: Partial<TerminalSettings>): TerminalSettings {
-  cache = { ...cache, ...patch };
+  const normalizedPatch: Partial<TerminalSettings> =
+    patch.auto_lock_minutes !== undefined
+      ? { ...patch, auto_lock_minutes: normalizeAutoLockMinutes(patch.auto_lock_minutes) }
+      : patch;
+  cache = { ...cache, ...normalizedPatch };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cache));
   } catch {
