@@ -407,9 +407,6 @@ export default function SmartInstallButton({
   const device = useDeviceCategory();
   const os = useUserOs();
   const isWindows = os === 'windows';
-  const status = usePwaInstallStatus();
-  const [modalOpen, setModalOpen] = useState(false);
-  const [dismissNote, setDismissNote] = useState(false);
 
   const className =
     variant === 'hero'
@@ -419,7 +416,7 @@ export default function SmartInstallButton({
         : 'inline-flex items-center whitespace-nowrap rounded-full border border-amber-500 px-4 py-2 text-sm font-bold text-amber-300 transition-colors hover:bg-amber-500/10 hover:text-amber-200';
 
   // Only show the Windows (.exe) registration CTA on Windows desktops;
-  // non-Windows desktops (macOS/Linux) open the mobile install guide without .exe confusion.
+  // browser PWA install prompts are disabled.
   if (device === 'desktop' && isWindows) {
     const label = variant === 'nav' ? 'Register for .exe' : 'Register & Download .exe';
     return (
@@ -437,58 +434,5 @@ export default function SmartInstallButton({
     );
   }
 
-  if (device === 'desktop') {
-    return (
-      <>
-        <button
-          type="button"
-          onClick={() => {
-            onAction?.();
-            setModalOpen(true);
-          }}
-          className={className}
-        >
-          Mobile App Guide
-        </button>
-        <InstallInstructionsModal open={modalOpen} onClose={() => setModalOpen(false)} />
-      </>
-    );
-  }
-
-  // On mobile devices, expose the Mobile App (PWA) install / open flow.
-  if (status === 'installed') {
-    return (
-      <a href={SITE.webAppUrl} onClick={onAction} className={className}>
-        Open SamTill App
-      </a>
-    );
-  }
-
-  async function handleMobileClick() {
-    onAction?.();
-    if (status === 'installable') {
-      const outcome = await promptInstall();
-      if (outcome === 'dismissed') {
-        setDismissNote(true);
-      } else if (outcome === 'unavailable') {
-        setModalOpen(true);
-      }
-      return;
-    }
-    setModalOpen(true);
-  }
-
-  return (
-    <>
-      <button type="button" onClick={() => void handleMobileClick()} className={className}>
-        Install Mobile App
-      </button>
-      {dismissNote && variant === 'hero' && (
-        <span className="self-center text-xs text-navy-200">
-          Install dismissed — you can install anytime from Download.
-        </span>
-      )}
-      <InstallInstructionsModal open={modalOpen} onClose={() => setModalOpen(false)} />
-    </>
-  );
+  return null;
 }

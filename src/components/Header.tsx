@@ -14,7 +14,6 @@ import {
   Phone,
 } from 'lucide-react';
 import { UserRole, UserAccount } from '../types';
-import { InstallApp } from './InstallApp';
 import {
   customerDisplayConnectionLabel,
   type CustomerDisplayConnection,
@@ -216,9 +215,6 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="hidden xl:inline">{displayStatusChip.text}</span>
             </button>
           )}
-
-          {/* Install SamTill as an app (browser install prompt / help) */}
-          <InstallApp />
 
           {/* Profile Dropdown at the top corner with Logout Button */}
           <div className="relative" ref={profileRef}>

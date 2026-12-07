@@ -85,7 +85,7 @@ export function applyStandaloneTitle(): void {
 /* Service worker registration                                                */
 /* -------------------------------------------------------------------------- */
 
-let swRegistration: ServiceWorkerRegistration | null = null;
+const swRegistration: ServiceWorkerRegistration | null = null;
 let swInitialized = false;
 
 /** Callbacks notified when a new SW is installed and waiting to activate. */
@@ -97,62 +97,38 @@ export function onUpdateReady(cb: (reg: ServiceWorkerRegistration) => void): () 
   return () => updateListeners.delete(cb);
 }
 
-function notifyUpdate(reg: ServiceWorkerRegistration): void {
-  updateListeners.forEach((cb) => {
-    try {
-      cb(reg);
-    } catch (err) {
-      console.warn('Update listener error:', err);
-    }
-  });
-}
-
 /**
- * Register the service worker once (production only).
+ * Unregister any previously installed service worker and clear cached PWA shells.
  *
- * In dev the SW is intentionally not registered: a cached shell would mask
- * fresh module graphs during Vite dev and confuse local testing.
+ * Browser PWA installation is disabled so visitors cannot install the web app
+ * directly from the browser address bar; desktop counters use the Windows .exe.
  */
 export function registerServiceWorker(): void {
   if (swInitialized) return;
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-  if (import.meta.env?.MODE !== 'production') return;
   swInitialized = true;
 
-  const wireRegistration = (reg: ServiceWorkerRegistration) => {
-    swRegistration = reg;
+  const cleanup = () => {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((registrations) => Promise.all(registrations.map((reg) => reg.unregister())))
+      .catch(() => undefined);
 
-    if (reg.waiting && navigator.serviceWorker.controller) {
-      notifyUpdate(reg);
+    if (typeof caches !== 'undefined') {
+      caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys.filter((key) => key.startsWith('samtill-')).map((key) => caches.delete(key)),
+          ),
+        )
+        .catch(() => undefined);
     }
-
-    reg.addEventListener('updatefound', () => {
-      const installing = reg.installing;
-      if (!installing) return;
-      installing.addEventListener('statechange', () => {
-        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-          notifyUpdate(reg);
-        }
-      });
-    });
   };
 
-  window.addEventListener('load', () => {
-    navigator.serviceWorker
-      .getRegistration('/')
-      .then((existing) => existing ?? navigator.serviceWorker.register('/sw.js', { scope: '/' }))
-      .then(wireRegistration)
-      .catch((err) => {
-        console.warn('Service worker registration failed:', err);
-      });
-
-    let refreshing = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshing) return;
-      refreshing = true;
-      window.location.reload();
-    });
-  });
+  if (typeof window !== 'undefined') {
+    window.addEventListener('load', cleanup, { once: true });
+  }
 }
 
 /** Activate the waiting service worker and reload onto the new version. */
@@ -218,12 +194,11 @@ export function initInstallPrompt(): void {
   promptListenersBound = true;
 
   window.addEventListener('beforeinstallprompt', (event) => {
-    // If Chromium fires beforeinstallprompt, the app is NOT currently installed
-    // on this profile — clear any stale recorded flag cleanly.
+    // Suppress browser install prompts — browser PWA installation is disabled.
     writeRecordedInstalled(false);
     relatedInstalledCached = false;
     event.preventDefault();
-    deferredInstallPrompt = event as BeforeInstallPromptEvent;
+    deferredInstallPrompt = null;
     notifyInstallListeners();
   });
 
