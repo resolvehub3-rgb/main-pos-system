@@ -47,7 +47,7 @@ export default function LoginPage({route}: {route: ParsedRoute}) {
 
   if (!configReady) {
     return (
-      <AccountShell title="Sign in" subtitle="Customer accounts">
+      <AccountShell title="Sign in" subtitle="Customer accounts" variant="showcase">
         <p className="text-sm text-navy-700">Loading account service…</p>
       </AccountShell>
     );
@@ -55,7 +55,7 @@ export default function LoginPage({route}: {route: ParsedRoute}) {
 
   if (!availability.available) {
     return (
-      <AccountShell title="Sign in" subtitle="Customer accounts">
+      <AccountShell title="Sign in" subtitle="Customer accounts" variant="showcase">
         <GateNotice notice={availability.notice} actionHref="#/" actionLabel="Back to the website" />
       </AccountShell>
     );
@@ -131,7 +131,7 @@ export default function LoginPage({route}: {route: ParsedRoute}) {
 
   if (loading && !account) {
     return (
-      <AccountShell title="Sign in" subtitle="Customer accounts">
+      <AccountShell title="Sign in" subtitle="Customer accounts" variant="showcase">
         <p className="text-sm text-navy-700">Checking your session…</p>
       </AccountShell>
     );
@@ -143,12 +143,13 @@ export default function LoginPage({route}: {route: ParsedRoute}) {
     <AccountShell
       title="Sign in"
       subtitle="Access your SamTill account and licence information."
+      variant="showcase"
       footer={
         <p>
           New here?{' '}
           <a
             href={next ? `#/register?next=${encodeURIComponent(next)}` : '#/register'}
-            className="font-bold text-amber-700 underline-offset-4 hover:underline"
+            className="font-bold text-amber-300 underline-offset-4 transition-colors hover:text-amber-200 hover:underline"
           >
             Create an account →
           </a>
@@ -182,7 +183,7 @@ export default function LoginPage({route}: {route: ParsedRoute}) {
         <button
           type="submit"
           disabled={submitting}
-          className="mt-6 w-full rounded-full bg-navy-900 px-6 py-3.5 text-sm font-bold text-white transition-colors hover:bg-navy-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+          className="mt-6 w-full cursor-pointer rounded-full bg-navy-900 px-6 py-3.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-navy-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
         >
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
