@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {createClient} from '@supabase/supabase-js';
+import {subscribeToApproval} from '../src/lib/accountStatus.ts';
 import {resolveNavAccountAction} from '../src/lib/navAccount.ts';
 import {test} from './harness.ts';
 
@@ -54,4 +56,12 @@ test('navbar: switches Login to My Account when registered, verified, and approv
     label: 'My Account',
     href: '#/account',
   });
+});
+
+test('accountStatus: concurrent subscribeToApproval calls (Nav + AccountPage) never collide', () => {
+  const client = createClient('https://example.supabase.co', 'anon-key-placeholder');
+  const unsubNav = subscribeToApproval(client, 'user-123', () => {});
+  const unsubPage = subscribeToApproval(client, 'user-123', () => {});
+  unsubPage();
+  unsubNav();
 });

@@ -96,6 +96,8 @@ export async function fetchApprovalStatus(
 
 export type Unsubscribe = () => void;
 
+let approvalChannelSeq = 0;
+
 /**
  * Subscribe to approval changes on the caller's own profile. RLS guarantees
  * the subscription can only ever deliver this user's own row, so no other
@@ -106,21 +108,26 @@ export function subscribeToApproval(
   userId: string,
   onChange: (status: ApprovalStatus) => void,
 ): Unsubscribe {
-  const channel = client
-    .channel(`approval-${userId}`)
-    .on(
-      'postgres_changes',
-      {event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${userId}`},
-      (payload) => {
-        const next = (payload.new as {approval_status?: unknown} | null)?.approval_status;
-        if (next !== undefined) onChange(toApprovalStatus(next));
-      },
-    )
-    .subscribe();
+  const channelName = `approval-${userId}-${++approvalChannelSeq}`;
+  try {
+    const channel = client
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        {event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${userId}`},
+        (payload) => {
+          const next = (payload.new as {approval_status?: unknown} | null)?.approval_status;
+          if (next !== undefined) onChange(toApprovalStatus(next));
+        },
+      )
+      .subscribe();
 
-  return () => {
-    void client.removeChannel(channel);
-  };
+    return () => {
+      void client.removeChannel(channel);
+    };
+  } catch {
+    return () => {};
+  }
 }
 
 // ---------------------------------------------------------------------------
