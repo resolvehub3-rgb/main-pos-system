@@ -169,7 +169,8 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
   // Product being edited (prices, category, unit AND its real barcode — the
   // owner can re-scan a manufacturer barcode or fix a mistyped one here).
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
-  const [stockAdjustQty, setStockAdjustQty] = useState('10');
+  const [stockAdjustQty, setStockAdjustQty] = useState('');
+  const [stockAdjustQtyTouched, setStockAdjustQtyTouched] = useState(false);
   const [stockAdjustReason, setStockAdjustReason] = useState('Restock shipment from supplier');
   const [stockAdjustType, setStockAdjustType] = useState<InventoryMovementType>('restock');
   const [stockAdjustUnitCost, setStockAdjustUnitCost] = useState('');
@@ -392,6 +393,14 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
   const staffMembers = db.getUsers(currentTenant.id).filter((u) => u.role !== 'super_admin');
   const movements = db.getInventoryMovements(currentTenant.id);
   const shopCategories = db.getCategories(currentTenant.id);
+  const activeAdjustProduct = showStockAdjustModal
+    ? tenantProducts.find((p) => p.id === showStockAdjustModal.id) ?? showStockAdjustModal
+    : null;
+
+  useEffect(() => {
+    if (!activeAdjustProduct || stockAdjustQtyTouched) return;
+    setStockAdjustQty(String(activeAdjustProduct.stock_quantity));
+  }, [activeAdjustProduct?.id, activeAdjustProduct?.stock_quantity, stockAdjustQtyTouched]);
 
   const totalSalesToday = tenantSales.reduce((acc, curr) => acc + curr.total_amount, 0);
   const totalOrdersCount = tenantSales.length;
@@ -530,7 +539,7 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
   // Stock adjustment handler — records a typed, audited movement in the ledger
   const handleConfirmStockAdjust = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!showStockAdjustModal) return;
+    if (!activeAdjustProduct) return;
     setStockAdjustError('');
 
     if (!canAdjustStock(db.getCurrentUser(), currentTenant.id)) {
@@ -549,7 +558,7 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
 
     const result = db.recordStockMovement({
       tenant_id: currentTenant.id,
-      product_id: showStockAdjustModal.id,
+      product_id: activeAdjustProduct.id,
       type: stockAdjustType,
       quantity,
       unit_cost:
@@ -1531,7 +1540,8 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                             <button
                               onClick={() => {
                                 setStockAdjustType('restock');
-                                setStockAdjustQty('10');
+                                setStockAdjustQty(String(p.stock_quantity));
+                                setStockAdjustQtyTouched(false);
                                 setStockAdjustReason('Restock shipment from supplier');
                                 setStockAdjustUnitCost(
                                   String(effectiveUnitCost(p))
@@ -2566,12 +2576,12 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
         )}
 
         {/* Stock Adjustment Modal */}
-        {showStockAdjustModal && (
+        {activeAdjustProduct && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100">
               <h3 className="text-base font-black text-slate-900 mb-1">Adjust Inventory Stock</h3>
               <p className="text-xs text-slate-500 mb-4">
-                Updating stock for <strong className="text-slate-900">{showStockAdjustModal.name}</strong>
+                Updating stock for <strong className="text-slate-900">{activeAdjustProduct.name}</strong>
                 {' '}— recorded permanently in the stock movement ledger
               </p>
 
@@ -2581,10 +2591,10 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                   <input
                     type="text"
                     disabled
-                    value={`${showStockAdjustModal.stock_quantity} ${showStockAdjustModal.unit}s (avg cost ${formatGHS(
-                      effectiveUnitCost(showStockAdjustModal)
+                    value={`${activeAdjustProduct.stock_quantity} ${activeAdjustProduct.unit}s (avg cost ${formatGHS(
+                      effectiveUnitCost(activeAdjustProduct)
                     )})`}
-                    className="w-full p-2.5 bg-slate-100 border border-slate-300 rounded-xl font-bold text-slate-800"
+                    className="w-full p-2.5 bg-slate-100 border border-slate-300 rounded-xl font-bold text-slate-800 tabular-nums"
                   />
                 </div>
 
@@ -2619,19 +2629,76 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-bold mb-1">
-                    {stockAdjustType === 'adjustment'
-                      ? 'Quantity Change (+ add / − remove) *'
-                      : 'Quantity *'}
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-bold">
+                      {stockAdjustType === 'adjustment'
+                        ? 'Quantity Change (+ add / − remove) *'
+                        : 'Quantity *'}
+                    </label>
+                    {stockAdjustQtyTouched &&
+                      stockAdjustQty !== String(activeAdjustProduct.stock_quantity) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStockAdjustQty(String(activeAdjustProduct.stock_quantity));
+                            setStockAdjustQtyTouched(false);
+                          }}
+                          className="text-[11px] font-bold text-[#F28C28] hover:underline tabular-nums cursor-pointer"
+                        >
+                          Use current ({activeAdjustProduct.stock_quantity})
+                        </button>
+                      )}
+                  </div>
                   <input
                     type="number"
                     required
                     step="1"
                     value={stockAdjustQty}
-                    onChange={(e) => setStockAdjustQty(e.target.value)}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-black text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
+                    onChange={(e) => {
+                      setStockAdjustQtyTouched(true);
+                      setStockAdjustQty(e.target.value);
+                    }}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-black text-slate-900 tabular-nums focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
                   />
+                  {(() => {
+                    const parsed = parseInt(stockAdjustQty, 10);
+                    const inTypes: InventoryMovementType[] = [
+                      'opening_stock',
+                      'restock',
+                      'customer_return',
+                      'transfer_in',
+                      'refund',
+                    ];
+                    const outTypes: InventoryMovementType[] = [
+                      'sale',
+                      'supplier_return',
+                      'damage',
+                      'expired',
+                      'transfer_out',
+                    ];
+                    const delta = !Number.isFinite(parsed)
+                      ? null
+                      : inTypes.includes(stockAdjustType)
+                      ? Math.abs(parsed)
+                      : outTypes.includes(stockAdjustType)
+                      ? -Math.abs(parsed)
+                      : parsed;
+                    const resulting =
+                      delta !== null ? activeAdjustProduct.stock_quantity + delta : null;
+                    return (
+                      <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                        Available Stock: <strong className="text-slate-700">{activeAdjustProduct.stock_quantity}</strong>
+                        {resulting !== null && (
+                          <>
+                            {' · '}Resulting Stock:{' '}
+                            <strong className={resulting < 0 ? 'text-rose-600' : 'text-slate-800'}>
+                              {resulting} {activeAdjustProduct.unit}s
+                            </strong>
+                          </>
+                        )}
+                      </p>
+                    );
+                  })()}
                 </div>
 
                 {stockAdjustType === 'restock' && (
