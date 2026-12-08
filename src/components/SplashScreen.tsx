@@ -18,9 +18,9 @@ import React, { useEffect, useState } from 'react';
  */
 
 /** How long the logo holds on screen before the fade-out begins. */
-const HOLD_MS = 1500;
+const HOLD_MS = 250;
 /** Fade-out duration before the overlay unmounts. */
-const FADE_MS = 400;
+const FADE_MS = 150;
 
 type Phase = 'in' | 'out' | 'gone';
 
@@ -42,7 +42,7 @@ export const SplashScreen: React.FC = () => {
     <div
       data-testid="splash-screen"
       aria-hidden="true"
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#102A4C] transition-opacity duration-[400ms] ease-out ${
+      className={`pointer-events-none fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#102A4C] transition-opacity duration-150 ease-out ${
         phase === 'out' ? 'opacity-0' : 'opacity-100'
       }`}
     >

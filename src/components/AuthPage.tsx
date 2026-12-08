@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Lock,
   Mail,
@@ -52,6 +52,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [loginPassword, setLoginPassword] = useState<string>('');
   const [cashierPin, setCashierPin] = useState<string>('');
   const [showCashierPin, setShowCashierPin] = useState<boolean>(false);
+  const cashierPinRef = useRef<string>('');
+  const pinInputRef = useRef<HTMLInputElement>(null);
+  const pinSubmittingRef = useRef<boolean>(false);
+
+  const updateCashierPin = (next: string) => {
+    cashierPinRef.current = next;
+    setCashierPin(next);
+  };
 
   // Register form state (supermarket shop registration)
   const [regFullName, setRegFullName] = useState<string>('');
@@ -66,13 +74,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     if (!autoLockNotice) return;
     setActiveTab('login');
     setErrorMsg('');
-    setCashierPin('');
+    updateCashierPin('');
     if (autoLockNotice.cashierId) {
       setLoginMode('cashier');
     } else {
       setLoginMode('owner');
     }
   }, [autoLockNotice]);
+
+  useEffect(() => {
+    if (loginMode === 'cashier' && activeTab === 'login') {
+      pinInputRef.current?.focus();
+    }
+  }, [loginMode, activeTab]);
 
   // Handle Owner / Admin Email & Password Login
   const handleLoginSubmit = (e: React.FormEvent) => {
@@ -96,33 +110,58 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }, 200);
   };
 
-  // Handle Cashier 5-Digit PIN Login (auto-detects cashier by unique 5-digit PIN)
-  const handleCashierPinSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Handle Cashier 5-Digit PIN Login (auto-detects cashier by unique 5-digit PIN
+  // and logs in immediately on the 5th digit without pressing Enter)
+  const submitCashierPin = async (pinToVerify: string) => {
+    if (pinSubmittingRef.current) return;
     setErrorMsg('');
 
-    if (!isValidCashierPin(cashierPin)) {
+    if (!isValidCashierPin(pinToVerify)) {
       setErrorMsg('Please enter your 5-digit cashier PIN.');
       return;
     }
 
+    pinSubmittingRef.current = true;
     setLoading(true);
     try {
-      const result = await db.loginWithPin(cashierPin);
+      const result = await db.loginWithPin(pinToVerify);
       if (result.success && result.user) {
-        setCashierPin('');
+        updateCashierPin('');
         onLoginSuccess(result.user);
       } else {
         setErrorMsg(result.message || 'Invalid cashier PIN.');
+        updateCashierPin('');
+        window.requestAnimationFrame(() => pinInputRef.current?.focus());
       }
     } finally {
+      pinSubmittingRef.current = false;
       setLoading(false);
     }
   };
 
+  const handleCashierPinSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submitCashierPin(cashierPinRef.current);
+  };
+
+  const handleCashierPinChange = (rawValue: string) => {
+    if (pinSubmittingRef.current) return;
+    const digits = rawValue.replace(/\D/g, '').slice(0, 5);
+    updateCashierPin(digits);
+    if (errorMsg) setErrorMsg('');
+    if (digits.length === 5) {
+      void submitCashierPin(digits);
+    }
+  };
+
   const appendPinDigit = (digit: string) => {
+    if (pinSubmittingRef.current || cashierPinRef.current.length >= 5) return;
+    const nextPin = `${cashierPinRef.current}${digit}`;
     setErrorMsg('');
-    setCashierPin((prev) => (prev.length < 5 ? `${prev}${digit}` : prev));
+    updateCashierPin(nextPin);
+    if (nextPin.length === 5) {
+      void submitCashierPin(nextPin);
+    }
   };
 
   // Handle Registration
@@ -333,7 +372,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
                 {/* ===================== CASHIER 5-DIGIT PIN ONLY ===================== */}
                 {loginMode === 'cashier' ? (
-                  <form onSubmit={(e) => void handleCashierPinSubmit(e)} className="space-y-4">
+                  <form onSubmit={handleCashierPinSubmit} className="space-y-4">
                     <div>
                       <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
                         Cashier 5-Digit PIN
@@ -341,18 +380,18 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       <div className="relative">
                         <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                         <input
+                          ref={pinInputRef}
                           type={showCashierPin ? 'text' : 'password'}
                           inputMode="numeric"
+                          autoComplete="one-time-code"
                           maxLength={5}
                           required
+                          autoFocus
+                          disabled={loading}
                           placeholder="•••••"
                           value={cashierPin}
-                          onChange={(e) => {
-                            const digits = e.target.value.replace(/\D/g, '').slice(0, 5);
-                            setCashierPin(digits);
-                            if (errorMsg) setErrorMsg('');
-                          }}
-                          className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-center font-mono text-lg font-black tracking-[0.45em] text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28] focus:bg-white transition"
+                          onChange={(e) => handleCashierPinChange(e.target.value)}
+                          className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-center font-mono text-lg font-black tracking-[0.45em] text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28] focus:bg-white transition disabled:opacity-60"
                         />
                         <button
                           type="button"
@@ -365,7 +404,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         </button>
                       </div>
                       <p className="mt-1.5 text-[11px] text-slate-500">
-                        Enter your unique 5-digit PIN. The till automatically detects your cashier account.
+                        Enter your 5-digit PIN — Cashier POS opens automatically as soon as the 5th digit is entered.
                       </p>
                     </div>
 
@@ -375,34 +414,39 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         <button
                           key={digit}
                           type="button"
+                          disabled={loading}
                           onClick={() => appendPinDigit(digit)}
-                          className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-900 font-bold text-base transition cursor-pointer"
+                          className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-900 font-bold text-base transition cursor-pointer disabled:opacity-50"
                         >
                           {digit}
                         </button>
                       ))}
                       <button
                         type="button"
+                        disabled={loading}
                         onClick={() => {
-                          setCashierPin('');
+                          updateCashierPin('');
                           setErrorMsg('');
+                          pinInputRef.current?.focus();
                         }}
-                        className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs transition cursor-pointer"
+                        className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs transition cursor-pointer disabled:opacity-50"
                       >
                         Clear
                       </button>
                       <button
                         type="button"
+                        disabled={loading}
                         onClick={() => appendPinDigit('0')}
-                        className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-900 font-bold text-base transition cursor-pointer"
+                        className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-900 font-bold text-base transition cursor-pointer disabled:opacity-50"
                       >
                         0
                       </button>
                       <button
                         type="button"
+                        disabled={loading}
                         aria-label="Backspace"
-                        onClick={() => setCashierPin((prev) => prev.slice(0, -1))}
-                        className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center transition cursor-pointer"
+                        onClick={() => updateCashierPin(cashierPinRef.current.slice(0, -1))}
+                        className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center transition cursor-pointer disabled:opacity-50"
                       >
                         <Delete className="w-4 h-4" />
                       </button>
@@ -413,7 +457,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       disabled={loading || cashierPin.length !== 5}
                       className="w-full py-3 bg-[#102A4C] hover:bg-slate-800 text-white font-bold text-sm rounded-xl transition shadow-lg shadow-slate-900/20 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                     >
-                      <span>{loading ? 'Verifying PIN...' : 'Open Cashier POS'}</span>
+                      <span>{loading ? 'Opening Cashier POS...' : 'Open Cashier POS'}</span>
                       <ArrowRight className="w-4 h-4" />
                     </button>
                   </form>

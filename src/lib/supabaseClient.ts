@@ -2561,25 +2561,42 @@ class DatabaseService {
       target.is_active = remoteUser.is_active;
       target.pin_failed_count = 0;
       target.pin_locked_until = undefined;
-      if (!target.pin_hash) {
-        target.pin_hash = await hashPin(cleanPin).catch(() => target.pin_hash);
-      }
       this.pinLookupFailedCount = 0;
       this.pinLookupLockedUntil = undefined;
+      // Open Cashier POS immediately; cache device PBKDF2 hash & missing catalogue in the background.
       this.setCurrentUser(target);
+      if (!target.pin_hash) {
+        void hashPin(cleanPin)
+          .then((hashed) => {
+            target.pin_hash = hashed;
+            this.saveState();
+          })
+          .catch(() => undefined);
+      }
+      if (target.tenant_id && !this.products.some((p) => p.tenant_id === target.tenant_id)) {
+        void this.adoptRemoteFor(target);
+      }
       return { success: true, user: target };
     }
 
     const adopted: UserAccount = {
       ...remoteUser,
       role: 'cashier',
-      pin_hash: await hashPin(cleanPin).catch(() => undefined),
       pin_failed_count: 0,
     };
     this.users.unshift(adopted);
     this.pinLookupFailedCount = 0;
     this.pinLookupLockedUntil = undefined;
     this.setCurrentUser(adopted);
+    void hashPin(cleanPin)
+      .then((hashed) => {
+        adopted.pin_hash = hashed;
+        this.saveState();
+      })
+      .catch(() => undefined);
+    if (adopted.tenant_id && !this.products.some((p) => p.tenant_id === adopted.tenant_id)) {
+      void this.adoptRemoteFor(adopted);
+    }
     return { success: true, user: adopted };
   }
 
@@ -2598,8 +2615,10 @@ class DatabaseService {
 
     const cashiers = this.users.filter((u) => u.role === 'cashier');
 
-    // Online path: detect and verify the cashier on the backend by unique PIN.
+    // Online path: detect and verify the cashier on the backend in parallel across
+    // known shops with a short timeout so slow networks fall back swiftly to local hashes.
     if (this.supabaseClient) {
+      const client = this.supabaseClient as SupabaseAuthClient;
       const tenantIds = Array.from(
         new Set(
           [
@@ -2609,32 +2628,48 @@ class DatabaseService {
         )
       );
 
-      for (const tenantId of tenantIds) {
-        const remote = await verifyCashierPinByCodeWithSupabase(
-          this.supabaseClient as SupabaseAuthClient,
-          { tenantId: toUuid(tenantId), pin: cleanPin }
+      if (tenantIds.length > 0) {
+        const timeoutMs = 3500;
+        const remoteResults = await Promise.all(
+          tenantIds.map((tenantId) =>
+            Promise.race([
+              verifyCashierPinByCodeWithSupabase(client, {
+                tenantId: toUuid(tenantId),
+                pin: cleanPin,
+              }),
+              new Promise<{ status: 'unavailable'; message: string }>((resolve) =>
+                setTimeout(() => resolve({ status: 'unavailable', message: 'PIN verification timed out.' }), timeoutMs)
+              ),
+            ])
+          )
         );
-        if (remote.status === 'ok') {
-          if (remote.user.role !== 'cashier') {
+
+        const okHit = remoteResults.find((r) => r.status === 'ok');
+        if (okHit && okHit.status === 'ok') {
+          if (okHit.user.role !== 'cashier') {
             return {
               success: false,
               message:
                 'PIN login is for cashiers only. Shop owners and admins must sign in with email and password.',
             };
           }
-          return this.completeRemotePinSignIn(remote.user, cleanPin);
+          return this.completeRemotePinSignIn(okHit.user, cleanPin);
         }
-        if (remote.status === 'locked' || remote.status === 'inactive') {
-          return { success: false, message: remote.message };
+
+        const blocker = remoteResults.find((r) => r.status === 'locked' || r.status === 'inactive');
+        if (blocker && 'message' in blocker) {
+          return { success: false, message: blocker.message };
         }
-        if (remote.status === 'invalid') {
+
+        const invalidHit = remoteResults.find((r) => r.status === 'invalid');
+        if (invalidHit && invalidHit.status === 'invalid') {
           const localHit = await this.findLocalCashierByPin(cashiers, cleanPin);
           if (localHit) {
             return this.finishLocalPinMatch(localHit);
           }
-          return { success: false, message: remote.message };
+          return { success: false, message: invalidHit.message };
         }
-        // 'no_pin' | 'no_user' | 'unavailable' -> continue to device-local hashes
+        // 'no_pin' | 'no_user' | 'unavailable' -> fall through to device-local hashes
       }
     }
 
@@ -2667,13 +2702,14 @@ class DatabaseService {
     cashiers: UserAccount[],
     cleanPin: string
   ): Promise<UserAccount | null> {
-    for (const candidate of cashiers) {
-      if (!candidate.pin_hash) continue;
-      if (await verifyPin(cleanPin, candidate.pin_hash)) {
-        return candidate;
-      }
-    }
-    return null;
+    const withHashes = cashiers.filter((c) => Boolean(c.pin_hash));
+    if (withHashes.length === 0) return null;
+    const checks = await Promise.all(
+      withHashes.map(async (candidate) =>
+        (await verifyPin(cleanPin, candidate.pin_hash)) ? candidate : null
+      )
+    );
+    return checks.find((c): c is UserAccount => c !== null) ?? null;
   }
 
   private finishLocalPinMatch(
