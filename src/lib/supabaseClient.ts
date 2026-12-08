@@ -895,6 +895,149 @@ class DatabaseService {
     return { success: true, category };
   }
 
+  /**
+   * Batch-create categories and optional subcategories from a selected store
+   * template for THAT shop only.
+   *
+   * - Parents are created and queued to `product_categories` before their
+   *   subcategories so foreign-key `parent_id` references always resolve.
+   * - Existing categories with the same name (case-insensitive) are skipped
+   *   without failing, and active top-level matches can receive new selected
+   *   subcategories.
+   */
+  public addCategoriesFromTemplate(input: {
+    tenant_id: string;
+    templateName?: string;
+    items: Array<{
+      name: string;
+      description?: string;
+      color?: string;
+      subcategories?: Array<{
+        name: string;
+        description?: string;
+        color?: string;
+      }>;
+    }>;
+  }): {
+    success: boolean;
+    createdCount: number;
+    skippedCount: number;
+    created: ProductCategory[];
+    message?: string;
+  } {
+    const actingUser = this.currentUser;
+    if (!canManageCategories(actingUser, input.tenant_id)) {
+      return {
+        success: false,
+        createdCount: 0,
+        skippedCount: 0,
+        created: [],
+        message: 'Only the shop owner or authorized shop administrator can create categories.',
+      };
+    }
+
+    const created: ProductCategory[] = [];
+    let skippedCount = 0;
+    let seq = 0;
+    const baseTs = Date.now();
+    const nowIso = new Date().toISOString();
+
+    for (const item of input.items) {
+      const parentName = item.name.trim();
+      if (!parentName) continue;
+
+      const existingParent = this.categories.find(
+        (c) =>
+          c.tenant_id === input.tenant_id &&
+          c.name.trim().toLowerCase() === parentName.toLowerCase(),
+      );
+
+      let parentCategory: ProductCategory | null = null;
+
+      if (existingParent) {
+        skippedCount += 1;
+        if (existingParent.is_active && !existingParent.parent_id) {
+          parentCategory = existingParent;
+        }
+      } else {
+        seq += 1;
+        parentCategory = {
+          id: `cat-${baseTs}-${seq}-${Math.random().toString(36).substring(2, 7)}`,
+          tenant_id: input.tenant_id,
+          name: parentName,
+          description: item.description?.trim() || undefined,
+          color: item.color || '#F28C28',
+          parent_id: null,
+          is_active: true,
+          created_at: nowIso,
+        };
+        this.categories.push(parentCategory);
+        created.push(parentCategory);
+        if (this.supabaseClient) {
+          syncCategory(this.supabaseClient, parentCategory);
+        }
+      }
+
+      if (!parentCategory || !item.subcategories?.length) continue;
+
+      for (const sub of item.subcategories) {
+        const subName = sub.name.trim();
+        if (!subName) continue;
+
+        const existingSub = this.categories.find(
+          (c) =>
+            c.tenant_id === input.tenant_id &&
+            c.name.trim().toLowerCase() === subName.toLowerCase(),
+        );
+        if (existingSub) {
+          skippedCount += 1;
+          continue;
+        }
+
+        seq += 1;
+        const subCategory: ProductCategory = {
+          id: `cat-${baseTs}-${seq}-${Math.random().toString(36).substring(2, 7)}`,
+          tenant_id: input.tenant_id,
+          name: subName,
+          description: sub.description?.trim() || undefined,
+          color: sub.color || parentCategory.color || '#F28C28',
+          parent_id: parentCategory.id,
+          is_active: true,
+          created_at: nowIso,
+        };
+        this.categories.push(subCategory);
+        created.push(subCategory);
+        if (this.supabaseClient) {
+          syncCategory(this.supabaseClient, subCategory);
+        }
+      }
+    }
+
+    if (created.length === 0) {
+      return {
+        success: false,
+        createdCount: 0,
+        skippedCount,
+        created: [],
+        message: 'No new categories were selected to add.',
+      };
+    }
+
+    this.logAudit(input.tenant_id, 'category.template_apply', 'product_categories', undefined, {
+      template: input.templateName || 'custom',
+      created_count: created.length,
+      skipped_count: skippedCount,
+    });
+    this.notify();
+
+    return {
+      success: true,
+      createdCount: created.length,
+      skippedCount,
+      created,
+    };
+  }
+
   /** Rename / edit category details — owner of THAT shop only. */
   public updateCategory(
     categoryId: string,

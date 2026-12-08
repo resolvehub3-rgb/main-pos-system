@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { db } from './supabaseClient.ts';
+import {
+  CATEGORY_TEMPLATES,
+  buildBatchInputFromSelection,
+  buildInitialTemplateSelection,
+} from './categoryTemplates.ts';
 import type { Product, UserAccount } from '../types/index.ts';
 
 // ---------------------------------------------------------------------------
@@ -206,6 +211,79 @@ test('deactivated categories preserve products but block new assignments', () =>
   assert.equal(
     db.getProducts(tenantA.id).find((p) => p.id === stranded.id)?.category_name,
     'Household'
+  );
+});
+
+test('new shops start empty and opt-in category templates respect unchecked items and parent links', () => {
+  const { tenantA, tenantB, ownerA, cashierA } = setup();
+
+  // Empty on registration — nothing auto-created
+  assert.equal(db.getCategories(tenantA.id).length, 0);
+
+  // All 6 required presets are available
+  assert.equal(CATEGORY_TEMPLATES.length, 6);
+  const supermarket = CATEGORY_TEMPLATES.find((t) => t.id === 'supermarket-minimart')!;
+  assert.ok(supermarket);
+  assert.equal(supermarket.categories.length, 10);
+
+  // Preview selection: uncheck Alcoholic Drinks and its subcategories
+  const selection = buildInitialTemplateSelection(supermarket, db.getCategories(tenantA.id));
+  const alc = supermarket.categories.find((c) => c.name === 'Alcoholic Drinks')!;
+  assert.ok(alc);
+  selection.selectedParents[alc.key] = false;
+  for (const sub of alc.subcategories) {
+    selection.selectedSubs[sub.key] = false;
+  }
+
+  const batch = buildBatchInputFromSelection(supermarket, selection, db.getCategories(tenantA.id));
+
+  // Cashier and foreign owner are blocked
+  db.setCurrentUser(cashierA);
+  assert.equal(
+    db.addCategoriesFromTemplate({ tenant_id: tenantA.id, ...batch }).success,
+    false
+  );
+  db.setCurrentUser(ownerA);
+  assert.equal(
+    db.addCategoriesFromTemplate({ tenant_id: tenantB.id, ...batch }).success,
+    false
+  );
+
+  // Owner saves selected categories
+  const res = db.addCategoriesFromTemplate({ tenant_id: tenantA.id, ...batch });
+  assert.equal(res.success, true);
+
+  const saved = db.getCategories(tenantA.id);
+  const savedParents = saved.filter((c) => !c.parent_id);
+  assert.equal(savedParents.length, 9);
+  assert.equal(saved.some((c) => c.name === 'Alcoholic Drinks'), false);
+  assert.equal(saved.some((c) => c.name === 'Beer & Cider'), false);
+
+  // Subcategories link cleanly to their newly created parent
+  const waterParent = saved.find((c) => c.name === 'Water & Soft Drinks')!;
+  const bottledSub = saved.find((c) => c.name === 'Bottled & Sachet Water')!;
+  assert.ok(waterParent);
+  assert.ok(bottledSub);
+  assert.equal(bottledSub.parent_id, waterParent.id);
+
+  // Owner can rename or deactivate any template-created category
+  assert.equal(db.updateCategory(bottledSub.id, { name: 'Pure Water & Bottled' }).success, true);
+  assert.equal(db.setCategoryActive(bottledSub.id, false).success, true);
+
+  // Re-running template only adds previously unchecked items (e.g. Alcoholic Drinks), skipping existing ones
+  const secondSelection = buildInitialTemplateSelection(supermarket, db.getCategories(tenantA.id));
+  assert.equal(secondSelection.selectedParents['sm-water-soft-drinks'], false);
+  assert.equal(secondSelection.selectedParents[alc.key], true);
+  const secondBatch = buildBatchInputFromSelection(
+    supermarket,
+    secondSelection,
+    db.getCategories(tenantA.id)
+  );
+  const secondRes = db.addCategoriesFromTemplate({ tenant_id: tenantA.id, ...secondBatch });
+  assert.equal(secondRes.success, true);
+  assert.equal(
+    db.getCategories(tenantA.id).some((c) => c.name === 'Alcoholic Drinks'),
+    true
   );
 });
 
