@@ -28,12 +28,16 @@ export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 200;
 
 export const FULL_NAME_MAX_LENGTH = 120;
+export const SHOP_NAME_MAX_LENGTH = 120;
+export const SHOP_ADDRESS_MAX_LENGTH = 200;
 
 export interface RegistrationInput {
   email: string;
   password: string;
   fullName: string;
   phone: string;
+  shopName?: string;
+  shopAddress?: string;
 }
 
 export type RegistrationField = keyof RegistrationInput;
@@ -86,7 +90,25 @@ export function validatePhone(value: string): string | null {
   return null;
 }
 
-export function validateRegistration(input: RegistrationInput): FieldErrors<RegistrationField> {
+export function validateShopName(value: string): string | null {
+  const shopName = value.trim();
+  if (shopName === '') return 'Enter your supermarket or shop name.';
+  if (shopName.length > SHOP_NAME_MAX_LENGTH) {
+    return `Use at most ${SHOP_NAME_MAX_LENGTH} characters.`;
+  }
+  return null;
+}
+
+export function validateShopAddress(value: string): string | null {
+  const shopAddress = value.trim();
+  if (shopAddress.length > SHOP_ADDRESS_MAX_LENGTH) {
+    return `Use at most ${SHOP_ADDRESS_MAX_LENGTH} characters.`;
+  }
+  return null;
+}
+
+/** Validate Section 1 (Shop owner personal & login details). */
+export function validateOwnerStep(input: Pick<RegistrationInput, 'email' | 'password' | 'fullName' | 'phone'>): FieldErrors<RegistrationField> {
   const errors: FieldErrors<RegistrationField> = {};
   const email = validateEmail(input.email);
   if (email) errors.email = email;
@@ -96,6 +118,31 @@ export function validateRegistration(input: RegistrationInput): FieldErrors<Regi
   if (fullName) errors.fullName = fullName;
   const phone = validatePhone(input.phone);
   if (phone) errors.phone = phone;
+  return errors;
+}
+
+/** Validate Section 2 (Supermarket / shop name and city). */
+export function validateShopStep(input: Pick<RegistrationInput, 'shopName' | 'shopAddress'>): FieldErrors<RegistrationField> {
+  const errors: FieldErrors<RegistrationField> = {};
+  const shopName = validateShopName(input.shopName ?? '');
+  if (shopName) errors.shopName = shopName;
+  if (typeof input.shopAddress === 'string') {
+    const shopAddress = validateShopAddress(input.shopAddress);
+    if (shopAddress) errors.shopAddress = shopAddress;
+  }
+  return errors;
+}
+
+export function validateRegistration(input: RegistrationInput): FieldErrors<RegistrationField> {
+  const errors = validateOwnerStep(input);
+  if ('shopName' in input && input.shopName !== undefined) {
+    const shopName = validateShopName(input.shopName);
+    if (shopName) errors.shopName = shopName;
+  }
+  if ('shopAddress' in input && typeof input.shopAddress === 'string') {
+    const shopAddress = validateShopAddress(input.shopAddress);
+    if (shopAddress) errors.shopAddress = shopAddress;
+  }
   return errors;
 }
 

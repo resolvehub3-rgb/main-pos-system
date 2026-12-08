@@ -26,6 +26,21 @@ import {
 } from './landing/api/sms/run-scheduled.ts';
 import {POST as smsWebhookPost} from './landing/api/sms/webhook.ts';
 import {POST as adminDeleteTenantPost} from './landing/api/admin/delete-tenant.ts';
+import {POST as adminNotifyRegistrationPost} from './landing/api/admin/notify-registration.ts';
+import {POST as adminNotifyApprovalPost} from './landing/api/admin/notify-approval.ts';
+import {
+  POST as posMomoTillSessionPost,
+  DELETE as posMomoTillSessionDelete,
+} from './landing/api/pos/momo/till-session.ts';
+import {
+  GET as posMomoSettingsGet,
+  POST as posMomoSettingsPost,
+  PUT as posMomoSettingsPut,
+} from './landing/api/pos/momo/settings.ts';
+import {POST as posMomoInitiatePost} from './landing/api/pos/momo/initiate.ts';
+import {GET as posMomoStatusGet} from './landing/api/pos/momo/status.ts';
+import {POST as posMomoCancelPost} from './landing/api/pos/momo/cancel.ts';
+import {POST as posMomoWebhookPost} from './landing/api/pos/momo/webhook.ts';
 import {apiError} from './landing/api/_lib/http.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -131,6 +146,22 @@ async function start(): Promise<void> {
   });
   apiRouter.all('/sms/webhook', adapt(smsWebhookPost));
   apiRouter.all('/admin/delete-tenant', adapt(adminDeleteTenantPost));
+  apiRouter.all('/admin/notify-registration', adapt(adminNotifyRegistrationPost));
+  apiRouter.all('/admin/notify-approval', adapt(adminNotifyApprovalPost));
+  apiRouter.all('/pos/momo/till-session', (req, res) => {
+    if (req.method.toUpperCase() === 'DELETE') return adapt(posMomoTillSessionDelete)(req, res);
+    return adapt(posMomoTillSessionPost)(req, res);
+  });
+  apiRouter.all('/pos/momo/settings', (req, res) => {
+    const method = req.method.toUpperCase();
+    if (method === 'PUT') return adapt(posMomoSettingsPut)(req, res);
+    if (method === 'POST') return adapt(posMomoSettingsPost)(req, res);
+    return adapt(posMomoSettingsGet)(req, res);
+  });
+  apiRouter.all('/pos/momo/initiate', adapt(posMomoInitiatePost));
+  apiRouter.all('/pos/momo/status', adapt(posMomoStatusGet));
+  apiRouter.all('/pos/momo/cancel', adapt(posMomoCancelPost));
+  apiRouter.all('/pos/momo/webhook', adapt(posMomoWebhookPost));
   apiRouter.use((_req, res) => {
     void sendWebResponse(res, apiError(404, 'not_found', 'API endpoint not found.'));
   });

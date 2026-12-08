@@ -22,11 +22,12 @@
 import {applyProviderEvent} from '../_lib/apply-reduction.ts';
 import type {Bytes} from '../_lib/codec.ts';
 import {loadReduceContext} from '../_lib/context.ts';
-import {getCommerceConfig} from '../_lib/env.ts';
+import {getCommerceConfig, getDatabaseConfig} from '../_lib/env.ts';
 import {moolreDedupeKey, type ProviderEvent} from '../_lib/event-reducer.ts';
 import {apiError, json, methodGuard, notConfigured, sha256Hex} from '../_lib/http.ts';
 import {majorToMinor} from '../_lib/moolre-client.ts';
 import {verifyMoolreSignature} from '../_lib/moolre-signature.ts';
+import {tryHandlePosMomoWebhook} from '../_lib/pos-momo-service.ts';
 
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 
@@ -66,14 +67,6 @@ export async function POST(request: Request): Promise<Response> {
   const guard = methodGuard(request, 'POST');
   if (guard) return guard;
 
-  const configResult = getCommerceConfig(request);
-  if (!configResult.ok) return notConfigured(configResult.missing, configResult.invalid);
-  const config = configResult.config;
-
-  if (!config.moolreWebhookSecret) {
-    return notConfigured(['MOOLRE_WEBHOOK_SECRET'], []);
-  }
-
   const declaredLength = Number.parseInt(request.headers.get('content-length') ?? '0', 10);
   if (Number.isFinite(declaredLength) && declaredLength > MAX_WEBHOOK_BYTES) {
     return apiError(413, 'payload_too_large', 'Payload too large.');
@@ -93,13 +86,6 @@ export async function POST(request: Request): Promise<Response> {
     return apiError(413, 'payload_too_large', 'Payload too large.');
   }
 
-  const signature = request.headers.get('x-moolre-signature');
-  const signatureValid = await verifyMoolreSignature(raw, signature, config.moolreWebhookSecret);
-  if (!signatureValid) {
-    console.warn('commerce: moolre webhook rejected (invalid signature)');
-    return apiError(401, 'invalid_signature', 'Signature verification failed.');
-  }
-
   let parsed: MoolreWebhookPayload;
   try {
     parsed = JSON.parse(new TextDecoder().decode(raw)) as MoolreWebhookPayload;
@@ -111,6 +97,35 @@ export async function POST(request: Request): Promise<Response> {
     return apiError(400, 'invalid_payload', 'Payload is missing a data object.');
   }
   const data = parsed.data as Record<string, unknown>;
+  const signature = request.headers.get('x-moolre-signature');
+
+  // Check if this webhook belongs to a POS MoMo checkout (supports per-shop secrets)
+  const dbCfgRes = getDatabaseConfig(request);
+  if (dbCfgRes.ok) {
+    const posOutcome = await tryHandlePosMomoWebhook(dbCfgRes.config, {
+      rawBytes: raw,
+      signatureHeader: signature,
+      parsed: {status: parsed.status, event: parsed.event, data},
+    });
+    if (posOutcome.matchedPosTx) {
+      return json(posOutcome.body, posOutcome.status);
+    }
+  }
+
+  const configResult = getCommerceConfig(request);
+  if (!configResult.ok) return notConfigured(configResult.missing, configResult.invalid);
+  const config = configResult.config;
+
+  if (!config.moolreWebhookSecret) {
+    return notConfigured(['MOOLRE_WEBHOOK_SECRET'], []);
+  }
+
+  const signatureValid = await verifyMoolreSignature(raw, signature, config.moolreWebhookSecret);
+  if (!signatureValid) {
+    console.warn('commerce: moolre webhook rejected (invalid signature)');
+    return apiError(401, 'invalid_signature', 'Signature verification failed.');
+  }
+
   const eventType = inferEventType(parsed, data);
   if (!eventType) {
     return apiError(400, 'invalid_payload', 'Payload is missing event type or transaction status.');

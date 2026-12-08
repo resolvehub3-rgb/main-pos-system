@@ -118,6 +118,16 @@ export interface CustomerDisplayPayment {
   paidAt: string;
 }
 
+export interface CustomerDisplayMomoPrompt {
+  active: boolean;
+  phase: 'entering_phone' | 'awaiting_otp' | 'awaiting_pin' | 'paid' | 'failed';
+  amount: number;
+  phoneInput: string;
+  networkLabel?: string;
+  reference?: string;
+  message?: string;
+}
+
 /**
  * Everything the customer display is allowed to show: shop name, the projected
  * cart lines and the amount due. This is the exact payload that travels from
@@ -148,6 +158,11 @@ export interface CustomerDisplayState {
    * screen stays a pure read-only mirror of the active cart.
    */
   payment?: CustomerDisplayPayment;
+  /**
+   * Active Mobile Money STK Push state so the customer can enter their phone
+   * number on the Customer Display keypad and see PIN prompt status live.
+   */
+  momoPrompt?: CustomerDisplayMomoPrompt;
 }
 
 export type PaymentMethod = 'cash' | 'mobile_money' | 'card' | 'split' | 'bank_transfer' | 'other';

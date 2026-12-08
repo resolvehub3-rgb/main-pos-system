@@ -28,6 +28,12 @@ import {
   ChevronRight,
   ShieldAlert,
   Lock,
+  Loader2,
+  Users,
+  KeyRound,
+  XCircle,
+  RefreshCw,
+  ShieldCheck,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { formatGHS, calculateCartTotals, calculateCashChange } from '../lib/money';
@@ -43,21 +49,50 @@ import {
   useBridgeStatus,
 } from '../lib/printBridge';
 import { ReceiptPrinterModal } from './ReceiptPrinterModal';
-import { Product, CartItem, Sale, Tenant, CashRegisterShift, ParkedCart } from '../types';
+import {
+  Product,
+  CartItem,
+  Sale,
+  Tenant,
+  CashRegisterShift,
+  ParkedCart,
+  Customer,
+  CustomerDisplayMomoPrompt,
+} from '../types';
 import { db } from '../lib/supabaseClient';
 import { triggerShiftClosingSmsNotification } from '../lib/smsClient';
+import {
+  GHANA_MOMO_NETWORKS,
+  detectGhanaMomoNetwork,
+  formatGhanaMomoDisplay,
+  normalizeGhanaMomoPhone,
+  toLocalGhanaDigits,
+  type GhanaMomoChannel,
+} from '../lib/ghanaMomo';
+import {
+  cancelPosMomoPrompt,
+  initiatePosMomoPrompt,
+  watchPosMomoTransaction,
+  type PosMomoTransaction,
+} from '../lib/posMomoClient';
 
 interface CashierPOSProps {
   currentTenant: Tenant;
   products: Product[];
   activeShift?: CashRegisterShift;
   onCompleteSale: (saleData: {
+    customer_name?: string;
     payment_method: Sale['payment_method'];
     payment_details?: Sale['payment_details'];
     items: { productId: string; quantity: number; discountPercent?: number }[];
   }) => Sale;
   onPrintLastReceipt: (sale: Sale, opts?: { autoPrint?: boolean }) => void;
   onOpenCustomerDisplay: () => void;
+  onCustomerMomoStateChange?: (prompt: CustomerDisplayMomoPrompt | null) => void;
+  registerMomoDisplayListeners?: (handlers: {
+    onPhoneInput?: (phone: string) => void;
+    onPhoneSubmit?: (phone: string) => void;
+  }) => void;
   cart: CartItem[];
   setCart: React.Dispatch<React.SetStateAction<CartItem[]>>;
   /**
@@ -83,6 +118,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   onCompleteSale,
   onPrintLastReceipt,
   onOpenCustomerDisplay,
+  onCustomerMomoStateChange,
+  registerMomoDisplayListeners,
   cart,
   setCart,
   pendingSignOut = false,
@@ -115,10 +152,21 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   // Cash tendered state
   const [cashTendered, setCashTendered] = useState<number>(0);
 
-  // Mobile money state
-  const [momoNetwork, setMomoNetwork] = useState<string>('MTN Mobile Money');
-  const [momoPhone, setMomoPhone] = useState<string>('024 123 4567');
-  const [momoReference, setMomoReference] = useState<string>('MM-' + Math.floor(100000 + Math.random() * 900000));
+  // Mobile money STK Push state (zero reference typing)
+  const [momoPhone, setMomoPhone] = useState<string>('');
+  const [momoNetworkOverride, setMomoNetworkOverride] = useState<GhanaMomoChannel | null>(null);
+  const [showNetworkOverride, setShowNetworkOverride] = useState<boolean>(false);
+  const [momoFlowState, setMomoFlowState] = useState<
+    'entering' | 'submitting' | 'otp_required' | 'awaiting_pin' | 'failed'
+  >('entering');
+  const [momoActiveTx, setMomoActiveTx] = useState<PosMomoTransaction | null>(null);
+  const [momoOtpCode, setMomoOtpCode] = useState<string>('');
+  const [momoError, setMomoError] = useState<string>('');
+  const [momoCustomerSearch, setMomoCustomerSearch] = useState<string>('');
+  const [selectedMomoCustomer, setSelectedMomoCustomer] = useState<Customer | null>(null);
+  const [showManualFallback, setShowManualFallback] = useState<boolean>(false);
+  const [manualMomoRef, setManualMomoRef] = useState<string>('');
+  const completedMomoRef = useRef<string | null>(null);
 
   // Split payment state
   const [splitCashAmount, setSplitCashAmount] = useState<number>(0);
@@ -437,7 +485,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   // Finalize Sale
   const handleFinalizeSale = (
     method: Sale['payment_method'],
-    details?: Sale['payment_details']
+    details?: Sale['payment_details'],
+    customerName?: string
   ) => {
     if (cart.length === 0) return;
 
@@ -453,6 +502,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
 
     try {
       const sale = onCompleteSale({
+        ...(customerName ? { customer_name: customerName } : {}),
         payment_method: method,
         payment_details: details,
         items: cart.map((c) => ({
@@ -474,6 +524,18 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       setCart([]);
       setActivePaymentModal(null);
       setCashTendered(0);
+      setMomoPhone('');
+      setMomoNetworkOverride(null);
+      setShowNetworkOverride(false);
+      setMomoFlowState('entering');
+      setMomoActiveTx(null);
+      setMomoOtpCode('');
+      setMomoError('');
+      setSelectedMomoCustomer(null);
+      setMomoCustomerSearch('');
+      setShowManualFallback(false);
+      setManualMomoRef('');
+      onCustomerMomoStateChange?.(null);
 
       // Animated printing display: it prints and dismisses itself automatically,
       // so the cashier never has to click Done or Print Thermal.
@@ -490,6 +552,140 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       }
     } catch (err: unknown) {
       alert(`Checkout failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const resetMomoModal = () => {
+    setMomoPhone('');
+    setMomoNetworkOverride(null);
+    setShowNetworkOverride(false);
+    setMomoFlowState('entering');
+    setMomoActiveTx(null);
+    setMomoOtpCode('');
+    setMomoError('');
+    setSelectedMomoCustomer(null);
+    setMomoCustomerSearch('');
+    setShowManualFallback(false);
+    setManualMomoRef('');
+    completedMomoRef.current = null;
+  };
+
+  const autoDetectedNetwork = detectGhanaMomoNetwork(momoPhone);
+  const effectiveMomoChannel: GhanaMomoChannel | null =
+    momoNetworkOverride ?? autoDetectedNetwork?.channel ?? null;
+  const effectiveMomoLabel = effectiveMomoChannel
+    ? GHANA_MOMO_NETWORKS[effectiveMomoChannel].label
+    : '';
+
+  const shopCustomers = React.useMemo(
+    () => db.getCustomers(currentTenant.id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [currentTenant.id, activePaymentModal]
+  );
+
+  const filteredLoyaltyCustomers = React.useMemo(() => {
+    const q = momoCustomerSearch.trim().toLowerCase();
+    const list = shopCustomers.filter((c) => Boolean(c.phone && c.phone.trim()));
+    if (!q) return list.slice(0, 5);
+    return list
+      .filter(
+        (c) =>
+          c.name.toLowerCase().includes(q) ||
+          c.phone.replace(/\s+/g, '').includes(q.replace(/\s+/g, ''))
+      )
+      .slice(0, 5);
+  }, [shopCustomers, momoCustomerSearch]);
+
+  const handleSendMomoPrompt = async (phoneOverride?: string, otpOverride?: string) => {
+    if (cart.length === 0) return;
+    if (!currentShift) {
+      setActivePaymentModal(null);
+      setActiveTab('shift');
+      setShowOpenShiftModal(true);
+      return;
+    }
+
+    const rawPhone = phoneOverride ?? momoPhone;
+    const phoneCheck = normalizeGhanaMomoPhone(rawPhone);
+    if (!phoneCheck.ok) {
+      setMomoError(phoneCheck.error);
+      return;
+    }
+
+    const channel =
+      momoNetworkOverride ??
+      phoneCheck.detectedNetwork?.channel ??
+      detectGhanaMomoNetwork(phoneCheck.local10)?.channel;
+
+    if (!channel) {
+      setMomoError('Select MTN, Telecel, or AT network for this phone number.');
+      setShowNetworkOverride(true);
+      return;
+    }
+
+    const amountPesewas = Math.round(totals.total * 100);
+    if (amountPesewas <= 0) {
+      setMomoError('Cart total must be greater than zero.');
+      return;
+    }
+
+    setMomoError('');
+    setMomoFlowState('submitting');
+    completedMomoRef.current = null;
+
+    try {
+      const tx = await initiatePosMomoPrompt({
+        tenantId: currentTenant.id,
+        shiftId: currentShift.id,
+        shopName: currentTenant.name,
+        customerPhone: phoneCheck.local10,
+        amountPesewas,
+        channel,
+        ...(momoActiveTx?.reference && otpOverride ? { reference: momoActiveTx.reference } : {}),
+        ...(otpOverride ? { otpCode: otpOverride } : {}),
+      });
+
+      setMomoActiveTx(tx);
+      if (tx.status === 'paid') {
+        completedMomoRef.current = tx.reference;
+        handleFinalizeSale(
+          'mobile_money',
+          {
+            momo_network: tx.network_label,
+            momo_number: tx.customer_phone,
+            momo_reference: tx.provider_transaction_id || tx.reference,
+          },
+          selectedMomoCustomer?.name
+        );
+        return;
+      }
+
+      if (tx.status === 'otp_required') {
+        setMomoFlowState('otp_required');
+        return;
+      }
+
+      setMomoFlowState('awaiting_pin');
+    } catch (err: unknown) {
+      setMomoFlowState('failed');
+      setMomoError(err instanceof Error ? err.message : 'Could not send MoMo prompt.');
+    }
+  };
+
+  const handleCancelMomoPrompt = async (switchToCash = false) => {
+    if (momoActiveTx?.reference) {
+      await cancelPosMomoPrompt(currentTenant.id, momoActiveTx.reference);
+    }
+    onCustomerMomoStateChange?.(null);
+    if (switchToCash) {
+      setCashTendered(Math.ceil(totals.total));
+      setMomoActiveTx(null);
+      setMomoFlowState('entering');
+      setMomoError('');
+      setActivePaymentModal('cash');
+    } else {
+      resetMomoModal();
+      setActivePaymentModal(null);
     }
   };
 
@@ -644,6 +840,103 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
     },
     []
   );
+
+  // Sync live MoMo prompt state onto the dual Customer Display (counter screen)
+  useEffect(() => {
+    if (!onCustomerMomoStateChange) return;
+    if (activePaymentModal !== 'momo') {
+      onCustomerMomoStateChange(null);
+      return;
+    }
+    const phase: CustomerDisplayMomoPrompt['phase'] =
+      momoFlowState === 'otp_required'
+        ? 'awaiting_otp'
+        : momoFlowState === 'awaiting_pin' || momoFlowState === 'submitting'
+          ? 'awaiting_pin'
+          : momoFlowState === 'failed'
+            ? 'failed'
+            : 'entering_phone';
+
+    onCustomerMomoStateChange({
+      active: true,
+      phase,
+      amount: totals.total,
+      phoneInput: momoPhone,
+      ...(effectiveMomoLabel ? { networkLabel: effectiveMomoLabel } : {}),
+      ...(momoActiveTx?.reference ? { reference: momoActiveTx.reference } : {}),
+      ...(momoError ? { message: momoError } : {}),
+    });
+  }, [
+    activePaymentModal,
+    momoFlowState,
+    momoPhone,
+    effectiveMomoLabel,
+    totals.total,
+    momoActiveTx?.reference,
+    momoError,
+    onCustomerMomoStateChange,
+  ]);
+
+  // Listen to Customer Display counter keypad input & submit events
+  useEffect(() => {
+    if (!registerMomoDisplayListeners) return;
+    registerMomoDisplayListeners({
+      onPhoneInput: (phone: string) => {
+        if (activePaymentModal !== 'momo') return;
+        setMomoPhone(toLocalGhanaDigits(phone));
+        setMomoError('');
+      },
+      onPhoneSubmit: (phone: string) => {
+        if (activePaymentModal !== 'momo') return;
+        const normalized = toLocalGhanaDigits(phone);
+        setMomoPhone(normalized);
+        void handleSendMomoPrompt(normalized);
+      },
+    });
+    return () => {
+      registerMomoDisplayListeners({});
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registerMomoDisplayListeners, activePaymentModal, momoNetworkOverride, totals.total, currentShift?.id]);
+
+  // Real-time webhook + status watcher: completes sale & prints receipt immediately once customer enters PIN
+  useEffect(() => {
+    if (
+      activePaymentModal !== 'momo' ||
+      momoFlowState !== 'awaiting_pin' ||
+      !momoActiveTx?.reference
+    ) {
+      return;
+    }
+
+    const ref = momoActiveTx.reference;
+    const stopWatching = watchPosMomoTransaction(currentTenant.id, ref, (tx) => {
+      setMomoActiveTx(tx);
+      if (tx.status === 'paid') {
+        if (completedMomoRef.current === tx.reference) return;
+        completedMomoRef.current = tx.reference;
+        handleFinalizeSale(
+          'mobile_money',
+          {
+            momo_network: tx.network_label,
+            momo_number: tx.customer_phone,
+            momo_reference: tx.provider_transaction_id || tx.reference,
+          },
+          selectedMomoCustomer?.name
+        );
+      } else if (tx.status === 'failed') {
+        setMomoFlowState('failed');
+        setMomoError(
+          tx.provider_message || 'Customer declined or MoMo prompt timed out.'
+        );
+      } else if (tx.status === 'cancelled') {
+        setMomoFlowState('entering');
+      }
+    });
+
+    return () => stopWatching();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePaymentModal, momoFlowState, momoActiveTx?.reference, currentTenant.id]);
 
   // Compute cash change
   const cashChange = calculateCashChange(totals.total, cashTendered);
@@ -1243,7 +1536,10 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
 
                 <button
                   disabled={cart.length === 0 || !currentShift}
-                  onClick={() => setActivePaymentModal('momo')}
+                  onClick={() => {
+                    resetMomoModal();
+                    setActivePaymentModal('momo');
+                  }}
                   className="py-2 px-1.5 rounded-xl bg-[#102A4C] hover:bg-slate-800 disabled:opacity-40 text-white font-bold text-xs flex flex-col items-center justify-center gap-1 shadow-sm transition"
                 >
                   <Phone className="w-4 h-4" />
@@ -1786,83 +2082,340 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
         </div>
       )}
 
-      {/* 2. Mobile Money Modal */}
+      {/* 2. Mobile Money Instant STK Push Modal */}
       {activePaymentModal === 'momo' && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100">
-            <h3 className="text-lg font-black text-slate-900 flex items-center gap-2 mb-1">
-              <Phone className="w-5 h-5 text-amber-500" />
-              <span>Ghana Mobile Money Payment</span>
-            </h3>
-            <p className="text-xs text-slate-500 mb-4">
-              Total to Debit: <strong className="text-slate-900">{formatGHS(totals.total)}</strong>
-            </p>
-
-            <div className="space-y-3.5 mb-6 text-xs font-semibold text-slate-700">
+            <div className="flex items-start justify-between gap-3 mb-4">
               <div>
-                <label className="block mb-1">Network Carrier:</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {['MTN Mobile Money', 'Telecel Cash', 'AT Money'].map((net) => (
-                    <button
-                      key={net}
-                      type="button"
-                      onClick={() => setMomoNetwork(net)}
-                      className={`py-2 px-2 rounded-xl border text-center text-[11px] font-bold transition ${
-                        momoNetwork === net
-                          ? 'border-amber-500 bg-amber-50 text-amber-800'
-                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      {net}
-                    </button>
-                  ))}
+                <h3 className="text-lg font-black text-slate-900 flex items-center gap-2">
+                  <Phone className="w-5 h-5 text-amber-500" />
+                  <span>Instant MoMo Prompt</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Total Due: <strong className="text-slate-900 text-sm">{formatGHS(totals.total)}</strong>
+                </p>
+              </div>
+              {effectiveMomoLabel && (
+                <span className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-extrabold">
+                  {effectiveMomoLabel}
+                </span>
+              )}
+            </div>
+
+            {momoFlowState === 'awaiting_pin' ? (
+              <div className="space-y-4">
+                <div className="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-2">
+                  <Loader2 className="w-10 h-10 text-emerald-600 animate-spin mx-auto" />
+                  <p className="text-sm font-black text-slate-900">
+                    Waiting for Customer MoMo PIN
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    Prompt sent to{' '}
+                    <strong className="font-mono text-slate-900">
+                      {formatGhanaMomoDisplay(momoPhone)}
+                    </strong>{' '}
+                    ({effectiveMomoLabel}). Receipt prints automatically as soon as they approve.
+                  </p>
+                  {momoActiveTx?.reference && (
+                    <p className="text-[11px] font-mono text-slate-500">
+                      Session Ref: {momoActiveTx.reference}
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelMomoPrompt(false)}
+                    className="py-2.5 rounded-xl border border-slate-300 hover:bg-slate-100 font-bold text-xs text-slate-700 transition"
+                  >
+                    Cancel / Edit Number
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelMomoPrompt(true)}
+                    className="py-2.5 rounded-xl bg-[#F28C28] hover:bg-orange-600 text-white font-bold text-xs transition"
+                  >
+                    Switch to Cash
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSendMomoPrompt()}
+                  className="w-full py-2 rounded-xl text-[11px] font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center justify-center gap-1.5 transition"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Resend PIN Prompt</span>
+                </button>
+              </div>
+            ) : momoFlowState === 'otp_required' ? (
+              <div className="space-y-4 text-xs">
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
+                  <div className="flex items-center gap-2 font-black text-amber-900">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>First-Time Number Verification (OTP)</span>
+                  </div>
+                  <p className="text-amber-800">
+                    Moolre sent a 6-digit verification code to{' '}
+                    <strong className="font-mono">{formatGhanaMomoDisplay(momoPhone)}</strong>. Ask
+                    the customer for the code to trigger their PIN prompt.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    SMS Verification Code (OTP):
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={8}
+                    autoFocus
+                    value={momoOtpCode}
+                    onChange={(e) => setMomoOtpCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Enter 6-digit code"
+                    className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl font-mono text-lg font-black text-center tracking-widest text-slate-900"
+                  />
+                </div>
+
+                {momoError && (
+                  <p className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold">
+                    {momoError}
+                  </p>
+                )}
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelMomoPrompt(false)}
+                    className="flex-1 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-100 font-bold text-xs text-slate-700 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={momoOtpCode.trim().length < 4}
+                    onClick={() => void handleSendMomoPrompt(momoPhone, momoOtpCode.trim())}
+                    className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-white font-extrabold text-xs shadow-md transition"
+                  >
+                    Verify &amp; Send PIN Prompt
+                  </button>
                 </div>
               </div>
+            ) : (
+              <div className="space-y-4 text-xs font-semibold text-slate-700">
+                {/* Loyalty Customer Quick-Pick */}
+                {shopCustomers.some((c) => Boolean(c.phone)) && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                        <Users className="w-3.5 h-3.5 text-[#F28C28]" />
+                        <span>Loyalty Customer Quick-Pick</span>
+                      </span>
+                      {selectedMomoCustomer && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedMomoCustomer(null);
+                            setMomoPhone('');
+                          }}
+                          className="text-[10px] font-bold text-rose-600 hover:underline"
+                        >
+                          Clear ({selectedMomoCustomer.name})
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={momoCustomerSearch}
+                      onChange={(e) => setMomoCustomerSearch(e.target.value)}
+                      placeholder="Search loyalty name or phone..."
+                      className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] text-slate-900"
+                    />
+                    {filteredLoyaltyCustomers.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {filteredLoyaltyCustomers.map((cust) => {
+                          const isSelected = selectedMomoCustomer?.id === cust.id;
+                          return (
+                            <button
+                              key={cust.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedMomoCustomer(cust);
+                                setMomoPhone(toLocalGhanaDigits(cust.phone));
+                                setMomoNetworkOverride(null);
+                                setMomoError('');
+                              }}
+                              className={`px-2 py-1 rounded-lg border text-[11px] font-bold transition ${
+                                isSelected
+                                  ? 'bg-[#102A4C] text-white border-[#102A4C]'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:border-amber-400'
+                              }`}
+                            >
+                              {cust.name} ({toLocalGhanaDigits(cust.phone)})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
 
-              <div>
-                <label className="block mb-1">Customer Mobile Number:</label>
-                <input
-                  type="text"
-                  value={momoPhone}
-                  onChange={(e) => setMomoPhone(e.target.value)}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900"
-                  placeholder="024 123 4567"
-                />
+                {/* Customer Phone Number + Auto Network Detection */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-bold text-slate-800">
+                      Customer MoMo Number (or Customer Display Keypad):
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowNetworkOverride((v) => !v)}
+                      className="text-[11px] font-bold text-slate-500 hover:text-slate-900 underline"
+                    >
+                      {showNetworkOverride ? 'Hide network' : 'Ported number?'}
+                    </button>
+                  </div>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    autoFocus
+                    value={momoPhone}
+                    onChange={(e) => {
+                      setMomoPhone(toLocalGhanaDigits(e.target.value));
+                      setMomoError('');
+                      if (momoFlowState === 'failed') setMomoFlowState('entering');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleSendMomoPrompt();
+                      }
+                    }}
+                    className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl font-mono text-lg font-black text-slate-900 tracking-wider focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    placeholder="024 123 4567"
+                  />
+                  <div className="flex items-center justify-between mt-1.5 text-[11px]">
+                    <span className="text-slate-500">
+                      {displayConnection === 'connected'
+                        ? 'Synced live with Customer Display keypad'
+                        : 'Auto-detects MTN, Telecel, or AT from first 3 digits'}
+                    </span>
+                    {autoDetectedNetwork && !momoNetworkOverride && (
+                      <span className="font-extrabold text-emerald-700">
+                        ✓ {autoDetectedNetwork.shortLabel}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Optional MNP Carrier Override */}
+                {showNetworkOverride && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['MTN', 'TELECEL', 'AT'] as GhanaMomoChannel[]).map((ch) => {
+                      const info = GHANA_MOMO_NETWORKS[ch];
+                      const active = effectiveMomoChannel === ch;
+                      return (
+                        <button
+                          key={ch}
+                          type="button"
+                          onClick={() => setMomoNetworkOverride(ch)}
+                          className={`py-2 px-2 rounded-xl border text-center text-[11px] font-bold transition ${
+                            active
+                              ? 'border-amber-500 bg-amber-50 text-amber-800'
+                              : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {info.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {momoError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-start gap-2">
+                    <XCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    <span>{momoError}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelMomoPrompt(false)}
+                    className="flex-1 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-100 font-bold text-xs text-slate-700 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={momoFlowState === 'submitting' || toLocalGhanaDigits(momoPhone).length < 10}
+                    onClick={() => void handleSendMomoPrompt()}
+                    className="flex-[1.5] py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-white font-extrabold text-xs shadow-md transition inline-flex items-center justify-center gap-2"
+                  >
+                    {momoFlowState === 'submitting' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Sending Prompt…</span>
+                      </>
+                    ) : (
+                      <span>Send MoMo PIN Prompt →</span>
+                    )}
+                  </button>
+                </div>
+
+                {/* Emergency Offline / Network-Down Manual Fallback */}
+                <div className="pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setShowManualFallback((v) => !v)}
+                    className="text-[11px] font-bold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    <span>
+                      {showManualFallback
+                        ? 'Hide offline fallback'
+                        : 'Telco / gateway offline? Record manual SMS confirmation'}
+                    </span>
+                  </button>
+
+                  {showManualFallback && (
+                    <div className="mt-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                      <p className="text-[11px] text-slate-600">
+                        Use only when internet or Moolre is unreachable. Enter the exact SMS Transaction ID shown on the shop MoMo confirmation.
+                      </p>
+                      <input
+                        type="text"
+                        value={manualMomoRef}
+                        onChange={(e) => setManualMomoRef(e.target.value)}
+                        placeholder="SMS Transaction ID (e.g. 38492019482)"
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg font-mono text-xs text-slate-900"
+                      />
+                      <button
+                        type="button"
+                        disabled={manualMomoRef.trim().length < 4}
+                        onClick={() =>
+                          handleFinalizeSale(
+                            'mobile_money',
+                            {
+                              momo_network: effectiveMomoLabel || 'Mobile Money',
+                              momo_number: formatGhanaMomoDisplay(momoPhone) || undefined,
+                              momo_reference: `MANUAL-${manualMomoRef.trim()}`,
+                            },
+                            selectedMomoCustomer?.name
+                          )
+                        }
+                        className="w-full py-2 rounded-lg bg-[#102A4C] hover:bg-slate-800 disabled:opacity-40 text-white font-bold text-[11px]"
+                      >
+                        Record Offline MoMo &amp; Print Receipt
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
-
-              <div>
-                <label className="block mb-1">MoMo Transaction Reference:</label>
-                <input
-                  type="text"
-                  value={momoReference}
-                  onChange={(e) => setMomoReference(e.target.value)}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs text-slate-800"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setActivePaymentModal(null)}
-                className="flex-1 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-100 font-bold text-xs text-slate-700 transition"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  handleFinalizeSale('mobile_money', {
-                    momo_network: momoNetwork,
-                    momo_number: momoPhone,
-                    momo_reference: momoReference,
-                  })
-                }
-                className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-extrabold text-xs shadow-md transition"
-              >
-                Confirm MoMo Payment
-              </button>
-            </div>
+            )}
           </div>
         </div>
       )}

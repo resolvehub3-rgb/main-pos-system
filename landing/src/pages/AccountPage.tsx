@@ -35,6 +35,7 @@ import {
   useUserOs,
 } from '../components/SmartInstallButton';
 import {getOsDisplayName, promptInstall} from '../../../src/lib/pwa';
+import {ensureProvisionedShop} from '../lib/shopProvisioning';
 
 /**
  * Signed-in customer account screen: identity, email-verification status,
@@ -74,6 +75,7 @@ export default function AccountPage() {
   const [hasOpenRequest, setHasOpenRequest] = useState<boolean | null>(null);
   const [downloadingExe, setDownloadingExe] = useState(false);
   const [downloadState, setDownloadState] = useState<DownloadResult | null>(null);
+  const [copiedAccountLink, setCopiedAccountLink] = useState(false);
 
   const accessToken = account?.accessToken ?? '';
   const apiBase = commerceEnv.apiBase;
@@ -122,6 +124,11 @@ export default function AccountPage() {
     };
   }, [accessToken, apiBase]);
 
+  useEffect(() => {
+    if (!client || !userId || approval !== 'approved') return;
+    void ensureProvisionedShop(client);
+  }, [client, userId, approval]);
+
   if (!configReady) {
     return (
       <AccountShell title="My account" subtitle="Customer accounts">
@@ -159,7 +166,7 @@ export default function AccountPage() {
       >
         <GateNotice
           notice="Sign in with your SamTill account to open this page."
-          actionHref="#/login"
+          actionHref="#/login?next=account"
           actionLabel="Sign in"
         />
       </AccountShell>
@@ -167,6 +174,15 @@ export default function AccountPage() {
   }
 
   const sessionUserEmail = account.email ?? '';
+  const userMeta = (session?.user?.user_metadata ?? {}) as Record<string, unknown>;
+  const registeredShopName =
+    typeof userMeta.shop_name === 'string' && userMeta.shop_name.trim() !== ''
+      ? userMeta.shop_name.trim()
+      : null;
+  const registeredShopAddress =
+    typeof userMeta.shop_address === 'string' && userMeta.shop_address.trim() !== ''
+      ? userMeta.shop_address.trim()
+      : null;
   // The provider only sets email_confirmed_at once verification succeeded.
   const emailConfirmed = Boolean(session?.user?.email_confirmed_at);
   const view = approvalView(approval);
@@ -218,6 +234,17 @@ export default function AccountPage() {
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+    }
+  }
+
+  async function handleCopyAccountLoginLink() {
+    if (typeof window === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/#/login?next=account`);
+      setCopiedAccountLink(true);
+      window.setTimeout(() => setCopiedAccountLink(false), 2200);
+    } catch {
+      // Clipboard blocked in restricted contexts — ignore cleanly.
     }
   }
 
@@ -287,6 +314,17 @@ export default function AccountPage() {
               Account overview
             </h2>
             <dl className="mt-4 divide-y divide-slate-100 text-sm">
+              {registeredShopName && (
+                <div className="py-3 first:pt-0">
+                  <dt className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Supermarket / Shop Name
+                  </dt>
+                  <dd className="mt-1 font-semibold text-navy-900">
+                    {registeredShopName}
+                    {registeredShopAddress ? ` · ${registeredShopAddress}` : ''}
+                  </dd>
+                </div>
+              )}
               <div className="py-3 first:pt-0">
                 <dt className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Email address
@@ -322,9 +360,9 @@ export default function AccountPage() {
                 Your account is waiting for approval.
               </p>
               <p className="mt-2 text-sky-900">
-                Thanks for registering. A member of the SamTeck Digital team will review your
-                account shortly. You will receive an email the moment it is approved — this page
-                updates automatically, so you can keep it open.
+                Thanks for registering. Our super-admin team will review your account shortly and
+                send an SMS to your owner number with a My Account login link so you can download{' '}
+                SamTill-POS-Setup.exe or open your Owner Dashboard.
               </p>
               <p className="mt-4 text-xs text-sky-800">
                 Need help sooner? Contact SamTeck Digital and we will help you get set up.
@@ -424,8 +462,8 @@ export default function AccountPage() {
 
       <p className="mt-4 text-sm leading-relaxed text-navy-700">
         {isWindows
-          ? 'Install this on your Windows counter computer. USB/LAN thermal receipt printing, RJ11 cash drawer kick, and dual customer display are built right in — no print-bridge command or Node.js setup needed.'
-          : `SamTillPOS.exe requires a Windows 10/11 counter PC (detected: ${getOsDisplayName(os)}). Sign in on your shop Windows computer to download and install it.`}
+          ? 'Install this on your Windows counter computer. USB/LAN thermal receipt printing, RJ11 cash drawer kick, and dual customer display are built right in — or open this page on your cashier Windows PC, sign in, and download it directly there.'
+          : `SamTillPOS.exe runs on a Windows 10/11 cashier computer (detected: ${getOsDisplayName(os)}). Open the website on your cashier Windows PC, sign in to My Account, and click Download to install and run the .exe file.`}
       </p>
 
       {isWindows ? (
@@ -436,7 +474,14 @@ export default function AccountPage() {
             disabled={downloadingExe || !emailConfirmed}
             className="inline-flex items-center justify-center rounded-full bg-amber-700 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-amber-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 cursor-pointer"
           >
-            {downloadingExe ? 'Preparing download…' : 'Download SamTillPOS.exe'}
+            {downloadingExe ? 'Preparing download…' : 'Download SamTill-POS-Setup.exe'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCopyAccountLoginLink()}
+            className="inline-flex items-center justify-center rounded-full border border-slate-300 bg-white px-4 py-3 text-xs font-bold text-navy-800 transition-colors hover:border-navy-400 hover:bg-slate-50 cursor-pointer"
+          >
+            {copiedAccountLink ? '✓ My Account link copied' : 'Copy My Account link for cashier PC'}
           </button>
           {!emailConfirmed && (
             <span className="text-xs font-medium text-amber-800">
@@ -445,9 +490,18 @@ export default function AccountPage() {
           )}
         </div>
       ) : (
-        <p className="mt-4 rounded-xl border border-amber-200 bg-white px-4 py-3 text-xs font-semibold text-amber-900">
-          Windows PC Required — the .exe download button is hidden on {getOsDisplayName(os)} to avoid confusion.
-        </p>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white px-4 py-3 text-xs text-amber-900">
+          <span className="font-semibold">
+            Open <span className="font-mono">{typeof window !== 'undefined' ? `${window.location.origin}/#/login?next=account` : '#/login?next=account'}</span> on your Windows cashier PC to download and run SamTill-POS-Setup.exe.
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleCopyAccountLoginLink()}
+            className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1.5 font-bold text-amber-900 transition-colors hover:bg-amber-100 cursor-pointer"
+          >
+            {copiedAccountLink ? '✓ Copied' : 'Copy login link'}
+          </button>
+        </div>
       )}
 
       {isWindows && downloadState && (
@@ -588,6 +642,21 @@ export default function AccountPage() {
             </div>
 
             <dl className="mt-4 divide-y divide-slate-100 text-sm">
+              {registeredShopName && (
+                <div className="py-3.5 first:pt-0">
+                  <dt className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Supermarket / Shop Name
+                  </dt>
+                  <dd className="mt-1 font-semibold text-navy-900">
+                    {registeredShopName}
+                    {registeredShopAddress ? (
+                      <span className="block text-xs font-medium text-slate-500">
+                        {registeredShopAddress}
+                      </span>
+                    ) : null}
+                  </dd>
+                </div>
+              )}
               <div className="py-3.5 first:pt-0">
                 <dt className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Email address

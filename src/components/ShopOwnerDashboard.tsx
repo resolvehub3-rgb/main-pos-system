@@ -62,6 +62,7 @@ import { useTerminalSettings, updateTerminalSettings } from '../lib/terminalSett
 import { DEFAULT_RECEIPT_FOOTER, receiptFooterText } from '../lib/receiptFooter';
 import { DualScreenSetup } from './DualScreenSetup';
 import { SmsReportingSettings } from './SmsReportingSettings';
+import { PosMomoSettings } from './PosMomoSettings';
 import { assertImageFile, compressImage, readFileAsDataUrl } from '../lib/image';
 import {
   bridgeUrl,
@@ -2548,12 +2549,18 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
 
           {/* Automated SMS Financial Reporting — strictly shop-owner accessible */}
           {currentUser.role === 'shop_owner' && (
-            <SmsReportingSettings
-              tenantId={currentTenant.id}
-              businessName={currentTenant.name}
-              initialTimezone={currentTenant.timezone}
-              ownerPhone={currentUser.phone || currentTenant.phone}
-            />
+            <>
+              <PosMomoSettings
+                tenantId={currentTenant.id}
+                businessName={currentTenant.name}
+              />
+              <SmsReportingSettings
+                tenantId={currentTenant.id}
+                businessName={currentTenant.name}
+                initialTimezone={currentTenant.timezone}
+                ownerPhone={currentUser.phone || currentTenant.phone}
+              />
+            </>
           )}
           </div>
         )}

@@ -83,13 +83,20 @@ function normalizeTimestamp(raw: unknown): string | null {
   return new Date(parsed).toISOString();
 }
 
+export interface MoolreCredentials {
+  moolreApiUrl: string;
+  moolreApiUser: string;
+  moolreApiKey: string;
+  moolreAccountNumber: string;
+}
+
 async function moolreFetch<T>(
-  config: CommerceConfig,
+  creds: MoolreCredentials,
   path: string,
   body: unknown,
   extraHeaders: Record<string, string> = {},
 ): Promise<MoolreEnvelope<T>> {
-  const baseUrl = config.moolreApiUrl.replace(/\/+$/, '');
+  const baseUrl = creds.moolreApiUrl.replace(/\/+$/, '');
   let response: Response;
   try {
     response = await fetch(`${baseUrl}${path}`, {
@@ -97,8 +104,8 @@ async function moolreFetch<T>(
       headers: {
         'content-type': 'application/json',
         accept: 'application/json',
-        'X-API-USER': config.moolreApiUser,
-        'X-API-PUBKEY': config.moolreApiKey,
+        'X-API-USER': creds.moolreApiUser,
+        'X-API-PUBKEY': creds.moolreApiKey,
         ...extraHeaders,
       },
       body: JSON.stringify(body),
@@ -235,7 +242,7 @@ function mapMoolreTxStatus(txstatus: unknown): VerifiedTransaction['status'] {
 
 /** Server-side lookup of Moolre's transaction state by our `externalref`. */
 export async function verifyTransaction(
-  config: CommerceConfig,
+  creds: MoolreCredentials,
   reference: string,
 ): Promise<VerifiedTransaction> {
   const envelope = await moolreFetch<{
@@ -246,11 +253,11 @@ export async function verifyTransaction(
     externalref?: string;
     ts?: string;
     metadata?: Record<string, unknown>;
-  }>(config, '/open/transact/status', {
+  }>(creds, '/open/transact/status', {
     type: 1,
     idtype: 1,
     id: reference,
-    accountnumber: config.moolreAccountNumber,
+    accountnumber: creds.moolreAccountNumber,
   });
 
   const data = envelope.data;
@@ -296,5 +303,103 @@ export async function verifyTransaction(
         ? data.externalref.trim()
         : reference,
     metadata,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Direct Mobile Money USSD STK Push (POST /open/transact/payment)
+// ---------------------------------------------------------------------------
+
+export interface MomoPromptInput {
+  channel: 'MTN' | 'TELECEL' | 'AT';
+  payerLocal10: string;
+  amountMinor: number;
+  currency?: string;
+  externalref: string;
+  description?: string;
+  otpCode?: string;
+  sessionId?: string;
+}
+
+export interface MomoPromptResult {
+  outcome: 'prompt_sent' | 'otp_required';
+  code: string;
+  message: string;
+  providerReference: string;
+  sessionId?: string;
+}
+
+/**
+ * Trigger a direct Mobile Money USSD PIN prompt (`POST /open/transact/payment`)
+ * directly on the customer's phone. Handles `TP14` OTP verification gracefully
+ * for first-time numbers and `TR099` when the PIN prompt is dispatched.
+ */
+export async function initiateMomoPayment(
+  creds: MoolreCredentials,
+  input: MomoPromptInput,
+): Promise<MomoPromptResult> {
+  const payload: Record<string, unknown> = {
+    type: 1,
+    channel: input.channel,
+    currency: (input.currency ?? 'GHS').toUpperCase(),
+    payer: input.payerLocal10,
+    amount: minorToMajorString(input.amountMinor),
+    externalref: input.externalref,
+    accountnumber: creds.moolreAccountNumber,
+    reference: (input.description ?? 'SamTill POS Sale').slice(0, 100),
+  };
+
+  if (input.otpCode) {
+    payload.otpcode = input.otpCode.trim();
+  }
+  if (input.sessionId) {
+    payload.sessionid = input.sessionId.trim();
+  }
+
+  const idempotencyKey = input.otpCode
+    ? `${input.externalref}-otp-${input.otpCode.trim()}`
+    : input.externalref;
+
+  const envelope = await moolreFetch<{
+    reference?: string;
+    sessionid?: string;
+  }>(creds, '/open/transact/payment', payload, {
+    'Idempotency-Key': idempotencyKey.slice(0, 128),
+  });
+
+  const code = typeof envelope.code === 'string' ? envelope.code.trim().toUpperCase() : '';
+  const message =
+    typeof envelope.message === 'string' && envelope.message.trim().length > 0
+      ? envelope.message.trim()
+      : 'Payment prompt dispatched';
+  const ok = envelope.status === 1 || envelope.status === true;
+
+  if (code === 'TP14') {
+    return {
+      outcome: 'otp_required',
+      code,
+      message,
+      providerReference:
+        typeof envelope.data?.reference === 'string' ? envelope.data.reference : '',
+      sessionId:
+        typeof envelope.data?.sessionid === 'string' ? envelope.data.sessionid : undefined,
+    };
+  }
+
+  if (!ok) {
+    throw new MoolreError(
+      `Moolre MoMo prompt rejected (${code || 'error'}): ${message.slice(0, 200)}`,
+      400,
+    );
+  }
+
+  return {
+    outcome: 'prompt_sent',
+    code: code || 'TR099',
+    message,
+    providerReference:
+      typeof envelope.data?.reference === 'string' ? envelope.data.reference : '',
+    sessionId:
+      typeof envelope.data?.sessionid === 'string' ? envelope.data.sessionid : undefined,
   };
 }

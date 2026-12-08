@@ -171,6 +171,7 @@ class DatabaseService {
   private platformAdopt: Promise<void> | null = null;
   private pinLookupFailedCount = 0;
   private pinLookupLockedUntil?: string;
+  private tillSessionToken: string | null = null;
   private config: SupabaseConfig = {
     url: ENV_SUPABASE_URL,
     anonKey: ENV_SUPABASE_ANON_KEY,
@@ -356,14 +357,40 @@ class DatabaseService {
     return this.supabaseClient;
   }
 
-  /** Return the current Supabase Auth JWT access token for authenticated server API calls. */
+  /** Return the current Supabase Auth JWT or in-memory Till Session token for server API calls. */
   public async getAuthAccessToken(): Promise<string | null> {
-    if (!this.supabaseClient) return null;
+    if (this.supabaseClient) {
+      try {
+        const { data } = await this.supabaseClient.auth.getSession();
+        if (data?.session?.access_token) {
+          return data.session.access_token;
+        }
+      } catch {
+        // Fall through to in-memory till session token
+      }
+    }
+    return this.tillSessionToken;
+  }
+
+  private async mintTillSessionInBackground(tenantId: string | undefined, pin: string): Promise<void> {
+    if (!tenantId || typeof fetch !== 'function') return;
     try {
-      const { data } = await this.supabaseClient.auth.getSession();
-      return data?.session?.access_token ?? null;
+      const res = await fetch('/api/pos/momo/till-session', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'SamTill-POS',
+        },
+        body: JSON.stringify({ tenantId: toUuid(tenantId), pin }),
+      });
+      if (!res.ok) return;
+      const body = (await res.json().catch(() => null)) as { token?: string } | null;
+      if (typeof body?.token === 'string' && body.token) {
+        this.tillSessionToken = body.token;
+      }
     } catch {
-      return null;
+      // Non-fatal: offline cashiers continue using cash/offline flows
     }
   }
 
@@ -2565,6 +2592,7 @@ class DatabaseService {
       this.pinLookupLockedUntil = undefined;
       // Open Cashier POS immediately; cache device PBKDF2 hash & missing catalogue in the background.
       this.setCurrentUser(target);
+      void this.mintTillSessionInBackground(target.tenant_id, cleanPin);
       if (!target.pin_hash) {
         void hashPin(cleanPin)
           .then((hashed) => {
@@ -2588,6 +2616,7 @@ class DatabaseService {
     this.pinLookupFailedCount = 0;
     this.pinLookupLockedUntil = undefined;
     this.setCurrentUser(adopted);
+    void this.mintTillSessionInBackground(adopted.tenant_id, cleanPin);
     void hashPin(cleanPin)
       .then((hashed) => {
         adopted.pin_hash = hashed;
@@ -3201,7 +3230,15 @@ class DatabaseService {
    * not delete the shop's history.
    */
   public async logout(): Promise<void> {
+    this.tillSessionToken = null;
     this.setCurrentUser(null);
+    if (typeof fetch === 'function') {
+      void fetch('/api/pos/momo/till-session', {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: { 'X-Requested-With': 'SamTill-POS' },
+      }).catch(() => undefined);
+    }
     if (this.supabaseClient) {
       await signOutSupabase(this.supabaseClient as SupabaseAuthClient);
     }

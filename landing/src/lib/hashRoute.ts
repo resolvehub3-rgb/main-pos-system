@@ -109,5 +109,6 @@ export function nextRouteAfterSignIn(params: URLSearchParams): AccountRoute {
   const next = params.get('next');
   if (next === 'register') return '/register';
   if (next === 'checkout') return '/checkout';
+  if (next === 'admin') return '/admin';
   return '/account';
 }

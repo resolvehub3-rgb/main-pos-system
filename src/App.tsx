@@ -19,7 +19,15 @@ import {
   sectionForShopOwnerPath,
   syncAuthUrl,
 } from './lib/roleRoute';
-import { UserAccount, CartItem, Sale, Product, Tenant, CustomerDisplayPayment } from './types';
+import {
+  UserAccount,
+  CartItem,
+  Sale,
+  Product,
+  Tenant,
+  CustomerDisplayPayment,
+  CustomerDisplayMomoPrompt,
+} from './types';
 import { calculateCartTotals } from './lib/money';
 import { buildCustomerDisplayState } from './lib/customerDisplay';
 import {
@@ -96,6 +104,11 @@ export default function App() {
   // when the next sale starts, or on a timer, so the screen returns to the
   // welcome state).
   const [customerPayment, setCustomerPayment] = useState<CustomerDisplayPayment | null>(null);
+  const [customerMomoPrompt, setCustomerMomoPrompt] = useState<CustomerDisplayMomoPrompt | null>(null);
+  const momoDisplayListenersRef = useRef<{
+    onPhoneInput?: (phone: string) => void;
+    onPhoneSubmit?: (phone: string) => void;
+  }>({});
 
   // Cart state for Cashier POS — restored from the last valid snapshot so a
   // refresh, crash or reconnection mid-sale does not lose the transaction
@@ -206,6 +219,7 @@ export default function App() {
           cartTotals,
           currentTenant.logo_url,
           customerPayment ?? undefined,
+          customerMomoPrompt ?? undefined,
         ),
       displaySessionId,
       {
@@ -214,6 +228,8 @@ export default function App() {
           setCustomerDisplayConnection('connected');
         },
         onClosed: () => setCustomerDisplayWindow(null),
+        onMomoPhoneInput: (phone) => momoDisplayListenersRef.current.onPhoneInput?.(phone),
+        onMomoPhoneSubmit: (phone) => momoDisplayListenersRef.current.onPhoneSubmit?.(phone),
       },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -222,6 +238,7 @@ export default function App() {
     cart,
     cartTotals,
     customerPayment,
+    customerMomoPrompt,
     displaySessionId,
     currentTenant.name,
     currentTenant.logo_url,
@@ -242,6 +259,7 @@ export default function App() {
             cartTotals,
             currentTenant.logo_url,
             customerPayment ?? undefined,
+            customerMomoPrompt ?? undefined,
           )
         : buildCustomerDisplayState('', [], calculateCartTotals([])),
       displaySessionId,
@@ -251,6 +269,7 @@ export default function App() {
     cart,
     cartTotals,
     customerPayment,
+    customerMomoPrompt,
     displaySessionId,
     currentTenant.name,
     currentTenant.logo_url,
@@ -280,6 +299,7 @@ export default function App() {
 
   // Handle atomic sale completion
   const handleCompleteSale = (saleData: {
+    customer_name?: string;
     payment_method: Sale['payment_method'];
     payment_details?: Sale['payment_details'];
     items: { productId: string; quantity: number; discountPercent?: number }[];
@@ -290,10 +310,13 @@ export default function App() {
       cashier_id: currentUser?.id || 'cashier',
       cashier_name: currentUser?.full_name || 'Cashier',
       shop_name: currentTenant.name,
+      ...(saleData.customer_name ? { customer_name: saleData.customer_name } : {}),
       payment_method: saleData.payment_method,
       payment_details: saleData.payment_details,
       items: saleData.items,
     });
+
+    setCustomerMomoPrompt(null);
 
     // Project the confirmation onto the customer screen. The sale itself is
     // already committed by db.processSale (single source of truth) — this only
@@ -797,6 +820,10 @@ export default function App() {
                 setActiveReceipt({ sale, autoPrint: Boolean(opts?.autoPrint) })
               }
               onOpenCustomerDisplay={openCustomerDisplay}
+              onCustomerMomoStateChange={setCustomerMomoPrompt}
+              registerMomoDisplayListeners={(handlers) => {
+                momoDisplayListenersRef.current = handlers;
+              }}
               cart={cart}
               setCart={setCart}
             />
@@ -833,6 +860,10 @@ export default function App() {
               setActiveReceipt({ sale, autoPrint: Boolean(opts?.autoPrint) })
             }
             onOpenCustomerDisplay={openCustomerDisplay}
+            onCustomerMomoStateChange={setCustomerMomoPrompt}
+            registerMomoDisplayListeners={(handlers) => {
+              momoDisplayListenersRef.current = handlers;
+            }}
             cart={cart}
             setCart={setCart}
           />
@@ -858,7 +889,10 @@ export default function App() {
             cartTotals,
             currentTenant.logo_url,
             customerPayment ?? undefined,
+            customerMomoPrompt ?? undefined,
           )}
+          onMomoKeypadChange={(phone) => momoDisplayListenersRef.current.onPhoneInput?.(phone)}
+          onMomoSubmit={(phone) => momoDisplayListenersRef.current.onPhoneSubmit?.(phone)}
           onClose={() => setShowCustomerDisplay(false)}
         />
       )}

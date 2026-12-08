@@ -92,15 +92,61 @@ export default function AdminPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, userId]);
 
+  async function notifyOwnerApprovalSms(targetUserId: string): Promise<{smsSent: boolean; recipientPhone?: string; reason?: string}> {
+    if (!account?.accessToken) return {smsSent: false, reason: 'missing_token'};
+    try {
+      const apiUrl = `${commerceEnv.apiBase.replace(/\/+$/, '')}/api/admin/notify-approval`;
+      const res = await fetch(apiUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${account.accessToken}`,
+        },
+        body: JSON.stringify({userId: targetUserId}),
+        cache: 'no-store',
+      });
+      const body = (await res.json().catch(() => null)) as {
+        smsSent?: unknown;
+        recipientPhone?: unknown;
+        reason?: unknown;
+      } | null;
+      if (!res.ok) {
+        return {
+          smsSent: false,
+          reason: typeof body?.reason === 'string' ? body.reason : `http_${res.status}`,
+        };
+      }
+      return {
+        smsSent: body?.smsSent === true,
+        ...(typeof body?.recipientPhone === 'string' ? {recipientPhone: body.recipientPhone} : {}),
+        ...(typeof body?.reason === 'string' ? {reason: body.reason} : {}),
+      };
+    } catch {
+      return {smsSent: false, reason: 'network_error'};
+    }
+  }
+
   async function handleApprove(row: AdminAccountRow) {
     if (!client) return;
     setBusyId(row.id);
     const result = await approveAccount(client, row.id);
-    setBusyId(null);
     if (result.ok) {
-      setBanner({tone: 'success', message: `Approved ${row.email}. They have been emailed.`});
+      const smsOutcome = await notifyOwnerApprovalSms(row.id);
+      setBusyId(null);
+      if (smsOutcome.smsSent) {
+        setBanner({
+          tone: 'success',
+          message: `Approved ${row.email}. Approval email and SMS with My Account login link sent${smsOutcome.recipientPhone ? ` to ${smsOutcome.recipientPhone}` : ''}.`,
+        });
+      } else {
+        setBanner({
+          tone: 'success',
+          message: `Approved ${row.email}. They have been emailed${smsOutcome.reason === 'owner_phone_missing' || smsOutcome.reason === 'owner_phone_missing_or_invalid' ? ' (no phone number on file for SMS)' : ''}.`,
+        });
+      }
       await load();
     } else {
+      setBusyId(null);
       setBanner({tone: 'error', message: result.message});
     }
   }
@@ -147,7 +193,11 @@ export default function AdminPage() {
   if (!account) {
     return (
       <AccountShell title="Admin" subtitle="Account approvals">
-        <GateNotice notice="Sign in with an admin account to open this page." actionHref="#/login" actionLabel="Sign in" />
+        <GateNotice
+          notice="Sign in with an admin account to open this page."
+          actionHref="#/login?next=admin"
+          actionLabel="Sign in"
+        />
       </AccountShell>
     );
   }

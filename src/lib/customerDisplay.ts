@@ -9,6 +9,7 @@
 import type {
   CartItem,
   CustomerDisplayItem,
+  CustomerDisplayMomoPrompt,
   CustomerDisplayPayment,
   CustomerDisplayState,
 } from '../types';
@@ -49,6 +50,7 @@ export function buildCustomerDisplayState(
   totals: CartTotals,
   tenantLogo?: string,
   payment?: CustomerDisplayPayment,
+  momoPrompt?: CustomerDisplayMomoPrompt,
 ): CustomerDisplayState {
   return {
     tenantName,
@@ -59,5 +61,6 @@ export function buildCustomerDisplayState(
     taxTotal: totals.taxTotal,
     totalAmount: totals.total,
     ...(payment ? {payment} : {}),
+    ...(momoPrompt ? {momoPrompt} : {}),
   };
 }

@@ -37,11 +37,11 @@ export default function DownloadPage({onNavigate}: DownloadPageProps) {
           {isWindows ? (
             <div className="flex flex-wrap gap-3">
               <a
-                href="#/register"
-                onClick={() => go('/register')}
+                href="#/register?next=account"
+                onClick={() => go('/register?next=account')}
                 className="inline-flex shrink-0 items-center justify-center rounded-full bg-amber-700 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-amber-800"
               >
-                Register to Download .exe
+                Register for .exe
               </a>
               <a
                 href="#/account"

@@ -60,7 +60,11 @@ export function sessionIdFromSearch(search: string): CustomerDisplaySessionId | 
   return sid && sid.trim() ? sid.trim() : null;
 }
 
-type DisplayMessage = {type: 'request-state'} | {type: 'closed'};
+type DisplayMessage =
+  | {type: 'request-state'}
+  | {type: 'closed'}
+  | {type: 'momo-phone-input'; phone: string}
+  | {type: 'momo-phone-submit'; phone: string};
 type CashierMessage = {type: 'state'; state: CustomerDisplayState | null};
 
 /** How often the display re-announces itself (also its liveness heartbeat). */
@@ -84,6 +88,10 @@ export interface ServeHandlers {
    * "customer display connected" status on the cashier UI.
    */
   onAlive?: () => void;
+  /** Customer typed/edited their MoMo phone number on the counter keypad. */
+  onMomoPhoneInput?: (phone: string) => void;
+  /** Customer tapped "Send Prompt" after entering their MoMo phone number. */
+  onMomoPhoneSubmit?: (phone: string) => void;
 }
 
 /**
@@ -106,6 +114,10 @@ export function serveCustomerDisplay(
       publishCustomerDisplayState(getState(), sessionId);
     } else if (event.data?.type === 'closed') {
       handlers?.onClosed?.();
+    } else if (event.data?.type === 'momo-phone-input' && typeof event.data.phone === 'string') {
+      handlers?.onMomoPhoneInput?.(event.data.phone);
+    } else if (event.data?.type === 'momo-phone-submit' && typeof event.data.phone === 'string') {
+      handlers?.onMomoPhoneSubmit?.(event.data.phone);
     }
   };
 
@@ -171,5 +183,27 @@ export function pingCustomerDisplay(sessionId?: CustomerDisplaySessionId | null)
   const channel = openChannel(sessionId);
   if (!channel) return;
   channel.postMessage({type: 'request-state'} satisfies DisplayMessage);
+  channel.close();
+}
+
+/** Send updated customer MoMo keypad digits back to the cashier till. */
+export function sendDisplayMomoPhoneInput(
+  phone: string,
+  sessionId?: CustomerDisplaySessionId | null,
+): void {
+  const channel = openChannel(sessionId);
+  if (!channel) return;
+  channel.postMessage({type: 'momo-phone-input', phone} satisfies DisplayMessage);
+  channel.close();
+}
+
+/** Notify the cashier till that the customer pressed "Request Prompt" on their screen. */
+export function sendDisplayMomoPhoneSubmit(
+  phone: string,
+  sessionId?: CustomerDisplaySessionId | null,
+): void {
+  const channel = openChannel(sessionId);
+  if (!channel) return;
+  channel.postMessage({type: 'momo-phone-submit', phone} satisfies DisplayMessage);
   channel.close();
 }

@@ -211,8 +211,8 @@ function fallbackMessage(context: 'signUp' | 'signIn' | 'verify' | 'reset' | 'up
 }
 
 export type RegisterOutcome =
-  | {status: 'pending_verification'; email: string; message: string}
-  | {status: 'signed_in'; session: AuthSessionLike; message: string}
+  | {status: 'pending_verification'; userId?: string; email: string; message: string}
+  | {status: 'signed_in'; userId?: string; session: AuthSessionLike; message: string}
   | {status: 'duplicate_email'; message: string}
   | {status: 'invalid_input'; errors: FieldErrors}
   | {status: 'error'; kind: AuthProblemKind; message: string};
@@ -229,13 +229,20 @@ export async function registerAccount(
 
   const phoneCheck = normalizeGhanaPhone(input.phone);
   const normalizedPhone = phoneCheck.ok ? phoneCheck.e164 : input.phone.trim();
+  const shopName = input.shopName?.trim() ?? '';
+  const shopAddress = input.shopAddress?.trim() ?? '';
 
   let response;
   try {
     response = await provider.signUp({
       email: input.email.trim(),
       password: input.password,
-      data: {full_name: input.fullName.trim(), phone: normalizedPhone},
+      data: {
+        full_name: input.fullName.trim(),
+        phone: normalizedPhone,
+        ...(shopName ? {shop_name: shopName} : {}),
+        ...(shopAddress ? {shop_address: shopAddress} : {}),
+      },
       options: options.emailRedirectTo ? {emailRedirectTo: options.emailRedirectTo} : undefined,
     });
   } catch {
@@ -254,9 +261,12 @@ export async function registerAccount(
     return {status: 'duplicate_email', message: classifyAuthError({code: 'user_already_exists'}, 'signUp').message};
   }
 
+  const userId = response.user?.id ?? response.session?.user?.id;
+
   if (response.session) {
     return {
       status: 'signed_in',
+      ...(userId ? {userId} : {}),
       session: response.session,
       message: 'Your account has been created and you are signed in.',
     };
@@ -264,9 +274,10 @@ export async function registerAccount(
 
   return {
     status: 'pending_verification',
+    ...(userId ? {userId} : {}),
     email: input.email.trim(),
     message:
-      'Your account has been created. Open the confirmation link we sent to your email address to verify it, then sign in.',
+      'Your account has been created. Open the confirmation link we sent to your email address to verify it, then wait for super-admin approval.',
   };
 }
 
@@ -275,6 +286,64 @@ export interface RegistrationInputLike {
   password: string;
   fullName: string;
   phone: string;
+  shopName?: string;
+  shopAddress?: string;
+}
+
+export interface AdminNotifyResult {
+  ok: boolean;
+  smsSent: boolean;
+  reason?: string;
+}
+
+/**
+ * Best-effort notification to alert the Super-Admin via SMS when a new
+ * customer completes registration. Never throws or blocks registration.
+ */
+export async function notifySuperAdminOfRegistration(params: {
+  apiBase?: string;
+  userId?: string;
+  email: string;
+  fullName: string;
+  phone: string;
+  shopName: string;
+  shopAddress?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<AdminNotifyResult> {
+  const fetchImpl = params.fetchImpl ?? (typeof fetch === 'function' ? fetch : null);
+  if (!fetchImpl) return {ok: false, smsSent: false, reason: 'fetch_unavailable'};
+
+  const url = `${(params.apiBase ?? '').replace(/\/+$/, '')}/api/admin/notify-registration`;
+  try {
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      body: JSON.stringify({
+        userId: params.userId,
+        email: params.email.trim(),
+        fullName: params.fullName.trim(),
+        phone: params.phone.trim(),
+        shopName: params.shopName.trim(),
+        shopAddress: params.shopAddress?.trim() || '',
+      }),
+      cache: 'no-store',
+    });
+    const body = (await res.json().catch(() => null)) as {smsSent?: unknown; reason?: unknown} | null;
+    if (!res.ok) {
+      return {
+        ok: false,
+        smsSent: false,
+        reason: typeof body?.reason === 'string' ? body.reason : `http_${res.status}`,
+      };
+    }
+    return {
+      ok: true,
+      smsSent: body?.smsSent === true,
+      ...(typeof body?.reason === 'string' ? {reason: body.reason} : {}),
+    };
+  } catch {
+    return {ok: false, smsSent: false, reason: 'network_error'};
+  }
 }
 
 export type SignInOutcome =

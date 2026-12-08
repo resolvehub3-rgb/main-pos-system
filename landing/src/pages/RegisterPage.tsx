@@ -15,18 +15,29 @@ import {useCommerceConfig} from '../lib/useCommerceConfig';
 import {useHashRoute} from '../lib/useHashRoute';
 import {
   hasErrors,
+  validateOwnerStep,
   validateRegistration,
+  validateShopStep,
   type FieldErrors,
   type RegistrationInput,
 } from '../lib/validation';
+import {notifySuperAdminOfRegistration} from '../lib/authFlow';
 
-const EMPTY: RegistrationInput = {email: '', password: '', fullName: '', phone: ''};
+const EMPTY: RegistrationInput = {
+  email: '',
+  password: '',
+  fullName: '',
+  phone: '',
+  shopName: '',
+  shopAddress: '',
+};
 
 export default function RegisterPage() {
   const {ready: configReady, env: commerceEnv} = useCommerceConfig();
   const availability = accountAvailability(COMMERCE, commerceEnv);
   const route = useHashRoute();
   const {loading, account} = useAccountSession();
+  const [step, setStep] = useState<1 | 2>(1);
   const [values, setValues] = useState<RegistrationInput>(EMPTY);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
@@ -67,8 +78,24 @@ export default function RegisterPage() {
       }
     };
 
+  function handleContinueToShop() {
+    setBanner(null);
+    const ownerErrors = validateOwnerStep(values);
+    if (hasErrors(ownerErrors)) {
+      setErrors(ownerErrors);
+      return;
+    }
+    setErrors({});
+    setStep(2);
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (step === 1) {
+      handleContinueToShop();
+      return;
+    }
+
     setBanner(null);
 
     const client = getCommerceAuth();
@@ -77,13 +104,28 @@ export default function RegisterPage() {
       return;
     }
 
-    const clientErrors = validateRegistration(values);
-    if (hasErrors(clientErrors)) {
-      setErrors(clientErrors);
+    const ownerErrors = validateOwnerStep(values);
+    if (hasErrors(ownerErrors)) {
+      setErrors(ownerErrors);
+      setStep(1);
       return;
     }
+
+    const shopErrors = validateShopStep(values);
+    if (hasErrors(shopErrors)) {
+      setErrors(shopErrors);
+      return;
+    }
+
     setErrors({});
     setSubmitting(true);
+
+    const normalizedShopLocation = (values.shopAddress ?? '').trim() || 'Accra, Ghana';
+    const submission: RegistrationInput = {
+      ...values,
+      shopName: (values.shopName ?? '').trim(),
+      shopAddress: normalizedShopLocation,
+    };
 
     const verifyUrl = nextParam
       ? `${window.location.origin}/#/verify?next=${encodeURIComponent(nextParam)}`
@@ -91,20 +133,38 @@ export default function RegisterPage() {
 
     const result: RegisterOutcome = await registerAccount(
       createAuthProvider(client),
-      values,
+      submission,
       {emailRedirectTo: verifyUrl},
     );
+
+    if (result.status === 'pending_verification' || result.status === 'signed_in') {
+      await notifySuperAdminOfRegistration({
+        apiBase: commerceEnv.apiBase,
+        userId: result.userId,
+        email: submission.email,
+        fullName: submission.fullName,
+        phone: submission.phone,
+        shopName: submission.shopName ?? '',
+        shopAddress: submission.shopAddress,
+      });
+    }
+
     setSubmitting(false);
 
     switch (result.status) {
-      case 'invalid_input':
+      case 'invalid_input': {
         setErrors(result.errors);
+        if (result.errors.fullName || result.errors.phone || result.errors.email || result.errors.password) {
+          setStep(1);
+        }
         return;
+      }
       case 'pending_verification':
         setValues(EMPTY);
+        setStep(1);
         setBanner({
           tone: 'info',
-          message: `${result.message} After confirming your email and approval, you can sign in to download SamTillPOS.exe or manage your 6-Month Subscription.`,
+          message: `${result.message} After your account is approved, you will receive an SMS with your My Account login link to download SamTill-POS-Setup.exe or open your Owner Dashboard.`,
         });
         return;
       case 'signed_in':
@@ -126,7 +186,7 @@ export default function RegisterPage() {
       subtitle={
         nextParam === 'checkout'
           ? 'Register to activate your SamTill POS 6-Month Subscription.'
-          : 'Register to download SamTillPOS.exe for Windows and manage your 6-Month Subscription.'
+          : 'Register to download SamTillPOS.exe for Windows and manage your supermarket workspace.'
       }
       size="wide"
       framed={false}
@@ -149,91 +209,204 @@ export default function RegisterPage() {
       }
     >
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-stretch">
-        {/* Left Column: Registration Form with 2-Column Field Grid */}
+        {/* Left Column: 2-Section Registration Form */}
         <div className="flex flex-col justify-between rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 lg:col-span-7">
           <form onSubmit={handleSubmit} noValidate>
-            <div className="border-b border-slate-100 pb-4">
-              <h2 className="text-lg font-extrabold tracking-tight text-navy-950">
-                Shop owner account details
-              </h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Enter your contact and login details below to create your customer account.
-              </p>
+            {/* Section Progress Header */}
+            <div className="mb-5 grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1.5 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setErrors({});
+                  setStep(1);
+                }}
+                className={`rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
+                  step === 1
+                    ? 'bg-white text-navy-950 shadow-sm'
+                    : 'text-slate-600 hover:text-navy-950'
+                }`}
+              >
+                <span className="text-[11px] font-mono text-amber-700">1.</span> Shop Owner Details
+              </button>
+              <button
+                type="button"
+                onClick={handleContinueToShop}
+                className={`rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
+                  step === 2
+                    ? 'bg-white text-navy-950 shadow-sm'
+                    : 'text-slate-600 hover:text-navy-950'
+                }`}
+              >
+                <span className="text-[11px] font-mono text-amber-700">2.</span> Setup Shop
+              </button>
             </div>
 
             {banner && (
-              <div className="mt-5">
+              <div className="mb-5">
                 <StatusBanner tone={banner.tone}>{banner.message}</StatusBanner>
               </div>
             )}
 
-            <div className="mt-6 grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2">
-              <TextField
-                id="register-name"
-                label="Full name"
-                type="text"
-                autoComplete="name"
-                required
-                placeholder="e.g. Yaw Boateng"
-                wrapperClassName="mt-0"
-                value={values.fullName}
-                onChange={set('fullName')}
-                error={errors.fullName}
-              />
-              <TextField
-                id="register-phone"
-                label="Owner phone number (for SMS alerts)"
-                type="tel"
-                autoComplete="tel"
-                required
-                placeholder="024 123 4567 or +233 24 123 4567"
-                wrapperClassName="mt-0"
-                value={values.phone}
-                onChange={set('phone')}
-                error={errors.phone}
-              />
-              <TextField
-                id="register-email"
-                label="Email address"
-                type="email"
-                autoComplete="email"
-                required
-                placeholder="owner@supermarket.com"
-                wrapperClassName="mt-0"
-                value={values.email}
-                onChange={set('email')}
-                error={errors.email}
-              />
-              <TextField
-                id="register-password"
-                label="Password (at least 8 characters)"
-                type="password"
-                autoComplete="new-password"
-                required
-                placeholder="Create a strong password"
-                wrapperClassName="mt-0"
-                value={values.password}
-                onChange={set('password')}
-                error={errors.password}
-              />
-            </div>
+            {step === 1 ? (
+              <>
+                <div className="border-b border-slate-100 pb-4">
+                  <h2 className="text-lg font-extrabold tracking-tight text-navy-950">
+                    Shop owner account details
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Enter your personal details and login credentials first.
+                  </p>
+                </div>
 
-            <p className="mt-4 text-xs leading-relaxed text-slate-500">
-              Owner phone number is required and automatically powers your SamTill POS daily,
-              monthly, and shift-closing SMS alerts.
-            </p>
+                <div className="mt-6 grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2">
+                  <TextField
+                    id="register-name"
+                    label="Full name"
+                    type="text"
+                    autoComplete="name"
+                    required
+                    placeholder="e.g. Yaw Boateng"
+                    wrapperClassName="mt-0"
+                    value={values.fullName}
+                    onChange={set('fullName')}
+                    error={errors.fullName}
+                  />
+                  <TextField
+                    id="register-phone"
+                    label="Owner phone number (for SMS alerts)"
+                    type="tel"
+                    autoComplete="tel"
+                    required
+                    placeholder="024 123 4567 or +233 24 123 4567"
+                    wrapperClassName="mt-0"
+                    value={values.phone}
+                    onChange={set('phone')}
+                    error={errors.phone}
+                  />
+                  <TextField
+                    id="register-email"
+                    label="Email address"
+                    type="email"
+                    autoComplete="email"
+                    required
+                    placeholder="owner@supermarket.com"
+                    wrapperClassName="mt-0"
+                    value={values.email}
+                    onChange={set('email')}
+                    error={errors.email}
+                  />
+                  <TextField
+                    id="register-password"
+                    label="Password (at least 8 characters)"
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                    placeholder="Create a strong password"
+                    wrapperClassName="mt-0"
+                    value={values.password}
+                    onChange={set('password')}
+                    error={errors.password}
+                  />
+                </div>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="mt-6 w-full rounded-full bg-amber-700 px-6 py-3.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-amber-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 cursor-pointer"
-            >
-              {submitting ? 'Creating your account…' : 'Create account'}
-            </button>
+                <p className="mt-4 text-xs leading-relaxed text-slate-500">
+                  Your owner phone number receives your approval SMS login link as well as daily,
+                  monthly, and shift-closing sales alerts.
+                </p>
+
+                <button
+                  type="submit"
+                  className="mt-6 w-full rounded-full bg-amber-700 px-6 py-3.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-amber-800 cursor-pointer"
+                >
+                  Continue to Setup Shop →
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="border-b border-slate-100 pb-4">
+                  <h2 className="text-lg font-extrabold tracking-tight text-navy-950">
+                    Setup your supermarket / shop
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Add your store name and city to complete registration.
+                  </p>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs">
+                  <div className="text-navy-900">
+                    <span className="font-bold">{values.fullName}</span>
+                    <span className="mx-1.5 text-slate-400">·</span>
+                    <span className="text-slate-600">{values.phone}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrors({});
+                      setStep(1);
+                    }}
+                    className="font-bold text-amber-700 underline-offset-4 hover:underline cursor-pointer"
+                  >
+                    Edit personal details
+                  </button>
+                </div>
+
+                <div className="mt-6 grid grid-cols-1 gap-5">
+                  <TextField
+                    id="register-shop-name"
+                    label="Supermarket / Shop Name *"
+                    type="text"
+                    required
+                    placeholder="e.g. Accra City Supermarket"
+                    wrapperClassName="mt-0"
+                    value={values.shopName ?? ''}
+                    onChange={set('shopName')}
+                    error={errors.shopName}
+                  />
+                  <TextField
+                    id="register-shop-address"
+                    label="Store Location / City"
+                    type="text"
+                    placeholder="Accra, Ghana"
+                    wrapperClassName="mt-0"
+                    value={values.shopAddress ?? ''}
+                    onChange={set('shopAddress')}
+                    error={errors.shopAddress}
+                  />
+                </div>
+
+                <p className="mt-4 text-xs leading-relaxed text-slate-500">
+                  Once submitted, our super-admin team will review and approve your registration,
+                  and send an SMS with your My Account sign-in link to download{' '}
+                  <span className="font-semibold text-navy-900">SamTill-POS-Setup.exe</span> or
+                  access your Owner Dashboard.
+                </p>
+
+                <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => {
+                      setErrors({});
+                      setStep(1);
+                    }}
+                    className="rounded-full border border-slate-300 bg-white px-6 py-3.5 text-sm font-bold text-navy-800 transition-colors hover:border-navy-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                  >
+                    ← Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="flex-1 rounded-full bg-amber-700 px-6 py-3.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-amber-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 cursor-pointer"
+                  >
+                    {submitting ? 'Creating your account…' : 'Complete Registration'}
+                  </button>
+                </div>
+              </>
+            )}
 
             <p className="mt-4 text-xs leading-relaxed text-slate-500">
               Creating an account does not charge your card or mobile money wallet. Once signed in,
-              you can activate your 6-Month Subscription (GH₵500.00) or check your billing status.
+              you can download SamTill-POS-Setup.exe or manage your 6-Month Subscription.
             </p>
           </form>
         </div>

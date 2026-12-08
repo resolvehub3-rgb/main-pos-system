@@ -30,9 +30,11 @@ import {
 import {
   validateEmail,
   validateFullName,
+  validateOwnerStep,
   validatePassword,
   validatePhone,
   validateRegistration,
+  validateShopStep,
 } from '../src/lib/validation.ts';
 import {COMMERCE} from '../src/config/commerce.ts';
 
@@ -137,12 +139,28 @@ test('validation: owner phone is required and must be a valid Ghanaian number', 
   assert(validatePhone('12345') !== null, 'too short rejected');
 });
 
-test('validation: registration aggregates per-field errors', () => {
+test('validation: registration aggregates per-field errors and two-step shop helpers validate each section', () => {
   const errors = validateRegistration({email: 'bad', password: '123', fullName: '', phone: 'nope'});
   assertEqual(Object.keys(errors).sort(), ['email', 'fullName', 'password', 'phone']);
 
   const clean = validateRegistration(VALID_INPUT);
   assertEqual(clean, {}, 'valid input produces no errors');
+
+  const step1Bad = validateOwnerStep({email: 'owner@shop.com', password: 'strongpass123', fullName: '', phone: '0241234567'});
+  assert(Boolean(step1Bad.fullName), 'owner step catches missing name');
+
+  const step2MissingShop = validateShopStep({shopName: '  ', shopAddress: 'Accra, Ghana'});
+  assert(Boolean(step2MissingShop.shopName), 'shop step requires Supermarket / Shop Name *');
+
+  const step2Clean = validateShopStep({shopName: 'Accra City Supermarket', shopAddress: 'Accra, Ghana'});
+  assertEqual(step2Clean, {}, 'valid shop step has no errors');
+
+  const combinedMissingShop = validateRegistration({
+    ...VALID_INPUT,
+    shopName: '',
+    shopAddress: 'Accra, Ghana',
+  });
+  assert(Boolean(combinedMissingShop.shopName), 'combined validation requires shopName when field is present');
 });
 
 // ---------------------------------------------------------------------------
@@ -205,9 +223,13 @@ test('routing: email-link parameters are read from the hash and the query string
   assertEqual(verificationParams(parseRoute('#/verify', '').params), null, 'no parameters → no verification');
 });
 
-test('routing: next parameter only allows known account destinations', () => {
+test('routing: next parameter only allows known account destinations including admin', () => {
   const register = parseRoute('#/login?next=register', '');
   assertEqual(nextRouteAfterSignIn(register.params), '/register');
+  const admin = parseRoute('#/login?next=admin', '');
+  assertEqual(nextRouteAfterSignIn(admin.params), '/admin');
+  const accountRoute = parseRoute('#/login?next=account', '');
+  assertEqual(nextRouteAfterSignIn(accountRoute.params), '/account');
   const junk = parseRoute('#/login?next=https://evil.example', '');
   assertEqual(nextRouteAfterSignIn(junk.params), '/account', 'unknown next falls back to the account page');
   const plain = parseRoute('#/login', '');
@@ -235,7 +257,7 @@ test('registration: missing owner phone is rejected before the provider is calle
   assertEqual(calls.length, 0, 'provider untouched when owner phone missing');
 });
 
-test('registration without a session reports pending verification and normalizes owner phone', async () => {
+test('registration without a session reports pending verification and normalizes owner phone + shop metadata', async () => {
   const {provider} = baseProvider();
   let capturedData: Record<string, unknown> | undefined;
   const spyProvider: AuthProvider = {
@@ -245,11 +267,18 @@ test('registration without a session reports pending verification and normalizes
       return provider.signUp(input);
     },
   };
-  const result = await registerAccount(spyProvider, VALID_INPUT, {emailRedirectTo: 'https://site/#/verify'});
+  const result = await registerAccount(
+    spyProvider,
+    {...VALID_INPUT, shopName: 'Accra City Supermarket', shopAddress: 'Accra, Ghana'},
+    {emailRedirectTo: 'https://site/#/verify'},
+  );
   assertEqual(result.status, 'pending_verification');
   assertEqual(capturedData?.phone, '+233241234567', 'owner phone normalized to E.164 for SMS alerts');
+  assertEqual(capturedData?.shop_name, 'Accra City Supermarket', 'shop_name saved in auth metadata');
+  assertEqual(capturedData?.shop_address, 'Accra, Ghana', 'shop_address saved in auth metadata');
   if (result.status === 'pending_verification') {
     assertEqual(result.email, 'owner@shop.com', 'email is trimmed');
+    assertEqual(result.userId, 'user-1', 'userId returned for super-admin alert');
     assert(result.message.includes('confirmation link'), 'tells the customer to open the email');
   }
 });

@@ -31,11 +31,14 @@ function toSession(session: {access_token: string; user?: {id: string; email?: s
 export function createAuthProvider(client: SupabaseClient): AuthProvider {
   return {
     async signUp(input) {
+      const signUpOptions: {data?: Record<string, unknown>; emailRedirectTo?: string} = {
+        ...(input.options ?? {}),
+        ...(input.data ? {data: input.data} : {}),
+      };
       const {data, error} = await client.auth.signUp({
         email: input.email,
         password: input.password,
-        ...(input.data ? {data: input.data} : {}),
-        ...(input.options ? {options: input.options} : {}),
+        ...(Object.keys(signUpOptions).length > 0 ? {options: signUpOptions} : {}),
       });
       const identities = data.user?.identities ?? null;
       return {
