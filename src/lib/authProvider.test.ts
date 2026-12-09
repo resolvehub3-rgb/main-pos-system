@@ -772,3 +772,135 @@ test('setCashierPinWithSupabase rejects duplicate PINs within the same shop with
   }
 });
 
+test('provisionStaffWithSupabase uses first-party /api/pos/provision-staff before Edge Function in browser sessions', async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const prevFetch = globalThis.fetch;
+  let edgeCalled = false;
+  let apiCalls = 0;
+  let capturedAuth = '';
+  let capturedUrl = '';
+
+  (globalThis as { window?: unknown }).window = {
+    location: { origin: 'https://pos.example.com' },
+  };
+  globalThis.fetch = (async (input, init) => {
+    apiCalls += 1;
+    capturedUrl = String(input);
+    capturedAuth = String((init?.headers as Record<string, string>)?.Authorization ?? '');
+    return new Response(JSON.stringify({ user_id: uid }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const result = await provisionStaffWithSupabase(
+      {
+        auth: {
+          getSession: async () => ({ data: { session: { access_token: 'owner-jwt' } } }),
+        },
+        functions: {
+          invoke: async () => {
+            edgeCalled = true;
+            return { data: null, error: { message: 'Should not run' } };
+          },
+        },
+      },
+      {
+        tenantId: 'tenant-uuid',
+        fullName: 'Ama Cashier',
+        email: 'ama@shop.com',
+        phone: '0240000000',
+        password: 'password123',
+        role: 'cashier',
+      },
+    );
+
+    assert.deepEqual(result, { ok: true, userId: uid });
+    assert.equal(apiCalls, 1);
+    assert.equal(capturedUrl, 'https://pos.example.com/api/pos/provision-staff');
+    assert.equal(capturedAuth, 'Bearer owner-jwt');
+    assert.equal(edgeCalled, false);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+
+test('provisionStaffWithSupabase surfaces first-party API errors and falls back to Edge Function on 404', async () => {
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const prevFetch = globalThis.fetch;
+  (globalThis as { window?: unknown }).window = {
+    location: { origin: 'https://pos.example.com' },
+  };
+
+  try {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({ error: 'email_exists', message: 'That email already has a login. Use a different email address.' }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+
+    let edgeCalled = false;
+    const conflict = await provisionStaffWithSupabase(
+      {
+        auth: { getSession: async () => ({ data: { session: { access_token: 'owner-jwt' } } }) },
+        functions: {
+          invoke: async () => {
+            edgeCalled = true;
+            return { data: { user_id: uid }, error: null };
+          },
+        },
+      },
+      {
+        tenantId: 'tenant-uuid',
+        fullName: 'Ama Cashier',
+        email: 'ama@shop.com',
+        phone: '',
+        password: 'password123',
+        role: 'cashier',
+      },
+    );
+    assert.deepEqual(conflict, {
+      ok: false,
+      message: 'That email already has a login. Use a different email address.',
+    });
+    assert.equal(edgeCalled, false);
+
+    globalThis.fetch = (async () => new Response('Not Found', { status: 404 })) as typeof fetch;
+    const fallback = await provisionStaffWithSupabase(
+      {
+        auth: { getSession: async () => ({ data: { session: { access_token: 'owner-jwt' } } }) },
+        functions: {
+          invoke: async () => {
+            edgeCalled = true;
+            return { data: { user_id: uid }, error: null };
+          },
+        },
+      },
+      {
+        tenantId: 'tenant-uuid',
+        fullName: 'Ama Cashier',
+        email: 'ama@shop.com',
+        phone: '',
+        password: 'password123',
+        role: 'cashier',
+      },
+    );
+    assert.deepEqual(fallback, { ok: true, userId: uid });
+    assert.equal(edgeCalled, true);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  }
+});
+
+

@@ -167,6 +167,8 @@ class DatabaseService {
   private listeners: Array<() => void> = [];
   private supabaseClient: SupabaseClient | null = null;
   private realtimeChannel: any = null;
+  private expenseBroadcastChannel: any = null;
+  private expenseBroadcastTenantId: string | null = null;
   private authSubscription: { unsubscribe: () => void } | null = null;
   /** In-flight platform adoption, so concurrent triggers join instead of racing. */
   private platformAdopt: Promise<void> | null = null;
@@ -177,6 +179,7 @@ class DatabaseService {
   private pinLookupFailedCount = 0;
   private pinLookupLockedUntil?: string;
   private tillSessionToken: string | null = null;
+  private tillSessionPromise: Promise<string | null> | null = null;
   private config: SupabaseConfig = {
     url: ENV_SUPABASE_URL,
     anonKey: ENV_SUPABASE_ANON_KEY,
@@ -221,6 +224,13 @@ class DatabaseService {
           this.currentUser = JSON.parse(storedSession);
         } catch {
           this.currentUser = null;
+        }
+      }
+
+      if (typeof sessionStorage !== 'undefined') {
+        const storedTillToken = sessionStorage.getItem('samtill_till_session_token');
+        if (storedTillToken && storedTillToken.startsWith('sttill.')) {
+          this.tillSessionToken = storedTillToken;
         }
       }
 
@@ -370,7 +380,7 @@ class DatabaseService {
     return this.supabaseClient;
   }
 
-  /** Return the current Supabase Auth JWT or in-memory Till Session token for server API calls. */
+  /** Return the current Supabase Auth JWT or Till Session token for server API calls. */
   public async getAuthAccessToken(): Promise<string | null> {
     if (this.supabaseClient) {
       try {
@@ -379,14 +389,37 @@ class DatabaseService {
           return data.session.access_token;
         }
       } catch {
-        // Fall through to in-memory till session token
+        // Fall through to till session token
       }
+    }
+    if (!this.tillSessionToken && this.tillSessionPromise) {
+      await this.tillSessionPromise.catch(() => null);
     }
     return this.tillSessionToken;
   }
 
-  private async mintTillSessionInBackground(tenantId: string | undefined, pin: string): Promise<void> {
-    if (!tenantId || typeof fetch !== 'function') return;
+  private setTillSessionToken(token: string | null): void {
+    this.tillSessionToken = token;
+    if (typeof sessionStorage !== 'undefined') {
+      try {
+        if (token) {
+          sessionStorage.setItem('samtill_till_session_token', token);
+        } else {
+          sessionStorage.removeItem('samtill_till_session_token');
+        }
+      } catch {
+        // Ignore storage quota / privacy mode errors
+      }
+    }
+  }
+
+  public async mintCashierTillSession(
+    tenantId: string | undefined,
+    pin: string
+  ): Promise<{ ok: boolean; message?: string }> {
+    if (!tenantId || typeof fetch !== 'function') {
+      return { ok: false, message: 'No active shop session found.' };
+    }
     try {
       const res = await fetch('/api/pos/momo/till-session', {
         method: 'POST',
@@ -395,16 +428,34 @@ class DatabaseService {
           'Content-Type': 'application/json',
           'X-Requested-With': 'SamTill-POS',
         },
-        body: JSON.stringify({ tenantId: toUuid(tenantId), pin }),
+        body: JSON.stringify({ tenantId: toUuid(tenantId), pin: pin.trim() }),
       });
-      if (!res.ok) return;
-      const body = (await res.json().catch(() => null)) as { token?: string } | null;
-      if (typeof body?.token === 'string' && body.token) {
-        this.tillSessionToken = body.token;
+      const body = (await res.json().catch(() => null)) as { token?: string; message?: string } | null;
+      if (!res.ok || typeof body?.token !== 'string' || !body.token) {
+        return {
+          ok: false,
+          message: body?.message || 'Could not verify your 5-digit cashier PIN.',
+        };
       }
+      this.setTillSessionToken(body.token);
+      return { ok: true };
     } catch {
-      // Non-fatal: offline cashiers continue using cash/offline flows
+      return { ok: false, message: 'Could not reach the sign-in service. Check your connection.' };
     }
+  }
+
+  private mintTillSessionInBackground(tenantId: string | undefined, pin: string): Promise<string | null> {
+    if (!tenantId || typeof fetch !== 'function') return Promise.resolve(null);
+    const pending = this.mintCashierTillSession(tenantId, pin)
+      .then((res) => (res.ok ? this.tillSessionToken : null))
+      .catch(() => null)
+      .finally(() => {
+        if (this.tillSessionPromise === pending) {
+          this.tillSessionPromise = null;
+        }
+      });
+    this.tillSessionPromise = pending;
+    return pending;
   }
 
   /** Reload a tenant's server-authoritative subscription fields after Moolre verification. */
@@ -591,6 +642,15 @@ class DatabaseService {
         }
         this.realtimeChannel = null;
       }
+      if (this.expenseBroadcastChannel) {
+        try {
+          await this.expenseBroadcastChannel.unsubscribe();
+        } catch {
+          // Ignore cleanup errors
+        }
+        this.expenseBroadcastChannel = null;
+        this.expenseBroadcastTenantId = null;
+      }
       if (this.authSubscription) {
         try {
           this.authSubscription.unsubscribe();
@@ -715,7 +775,15 @@ class DatabaseService {
                 this.handleRealtimeShift(payload);
               }
             )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'expenses' },
+              (payload) => {
+                this.handleRealtimeExpense(payload);
+              }
+            )
             .subscribe();
+          this.syncExpenseBroadcastChannel();
         } catch (rtErr) {
           console.warn('Supabase Realtime subscription note:', rtErr);
         }
@@ -1011,6 +1079,81 @@ class DatabaseService {
       payload.new,
       adoptShift,
     );
+  }
+
+  private handleRealtimeExpense(payload: any) {
+    this.mergeRealtimeRow(
+      this.expenses,
+      payload.eventType,
+      this.resolveEchoId(payload),
+      payload.new,
+      adoptExpense,
+    );
+  }
+
+  private syncExpenseBroadcastChannel() {
+    const isRealBrowser =
+      typeof window !== 'undefined' &&
+      typeof document !== 'undefined' &&
+      typeof document.createElement === 'function';
+    if (!isRealBrowser || !this.supabaseClient) return;
+
+    const rawTenantId = this.currentUser?.tenant_id;
+    const tenantUuid = rawTenantId ? toUuid(rawTenantId) : null;
+
+    if (!tenantUuid) {
+      if (this.expenseBroadcastChannel) {
+        try {
+          void this.expenseBroadcastChannel.unsubscribe();
+        } catch {
+          // Ignore cleanup errors
+        }
+        this.expenseBroadcastChannel = null;
+        this.expenseBroadcastTenantId = null;
+      }
+      return;
+    }
+
+    if (this.expenseBroadcastChannel && this.expenseBroadcastTenantId === tenantUuid) {
+      return;
+    }
+
+    if (this.expenseBroadcastChannel) {
+      try {
+        void this.expenseBroadcastChannel.unsubscribe();
+      } catch {
+        // Ignore cleanup errors
+      }
+      this.expenseBroadcastChannel = null;
+    }
+
+    this.expenseBroadcastTenantId = tenantUuid;
+    this.expenseBroadcastChannel = this.supabaseClient
+      .channel(`samtill-expenses-${tenantUuid}`)
+      .on('broadcast', { event: 'expense_submitted' }, (msg: { payload?: { expense?: Record<string, unknown> } }) => {
+        const raw = msg?.payload?.expense;
+        if (!raw || typeof raw !== 'object') return;
+        const adopted = adoptExpense(raw);
+        if (!adopted.id) return;
+        if (adopted.tenant_id === tenantUuid && rawTenantId) {
+          adopted.tenant_id = rawTenantId;
+        }
+        const existingIdx = this.expenses.findIndex(
+          (item) => item.id === adopted.id || toUuid(item.id) === toUuid(adopted.id)
+        );
+        if (existingIdx !== -1) {
+          this.expenses[existingIdx] = {
+            ...this.expenses[existingIdx],
+            ...adopted,
+            id: this.expenses[existingIdx].id,
+          };
+        } else {
+          bindMirrorId(adopted.id);
+          this.expenses.unshift(adopted);
+        }
+        this.notify();
+      })
+      .subscribe();
   }
 
   // --- Product Categories (shop-admin managed) ---
@@ -2394,8 +2537,63 @@ class DatabaseService {
 
   // --- Expenses ---
   public getExpenses(tenantId?: string): Expense[] {
-    if (!tenantId) return [...this.expenses];
-    return this.expenses.filter((e) => e.tenant_id === tenantId);
+    const list = tenantId
+      ? this.expenses.filter((e) => e.tenant_id === tenantId)
+      : [...this.expenses];
+    return list.slice().sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+  }
+
+  public async refreshExpenses(tenantId: string): Promise<void> {
+    if (typeof window === 'undefined' || typeof fetch !== 'function' || !tenantId) return;
+    const token = await this.getAuthAccessToken();
+    if (!token) return;
+    try {
+      const res = await fetch(
+        `/api/pos/expenses/list?tenantId=${encodeURIComponent(toUuid(tenantId))}`,
+        {
+          method: 'GET',
+          credentials: 'include',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'X-Requested-With': 'SamTill-POS',
+          },
+        },
+      );
+      if (!res.ok) return;
+      const body = (await res.json()) as { expenses?: Record<string, unknown>[] };
+      if (!Array.isArray(body.expenses)) return;
+      let changed = false;
+      for (const raw of body.expenses) {
+        const adopted = adoptExpense({ ...raw, tenant_id: tenantId });
+        if (!adopted.id) continue;
+        const idx = this.expenses.findIndex(
+          (item) => item.id === adopted.id || toUuid(item.id) === toUuid(adopted.id),
+        );
+        if (idx !== -1) {
+          const prev = this.expenses[idx];
+          if (
+            (adopted.receipt_image_url && prev.receipt_image_url !== adopted.receipt_image_url) ||
+            (adopted.recorded_by_name && prev.recorded_by_name !== adopted.recorded_by_name)
+          ) {
+            this.expenses[idx] = {
+              ...prev,
+              receipt_image_url: adopted.receipt_image_url ?? prev.receipt_image_url,
+              recorded_by_name: adopted.recorded_by_name ?? prev.recorded_by_name,
+            };
+            changed = true;
+          }
+        } else {
+          bindMirrorId(adopted.id);
+          this.expenses.unshift(adopted);
+          changed = true;
+        }
+      }
+      if (changed) {
+        this.notify();
+      }
+    } catch {
+      // Non-fatal: keep existing mirror state
+    }
   }
 
   public addExpense(exp: Omit<Expense, 'id' | 'created_at'>): Expense {
@@ -2559,6 +2757,7 @@ class DatabaseService {
         localStorage.removeItem(STORAGE_KEY_SESSION);
       }
     }
+    this.syncExpenseBroadcastChannel();
     this.notify();
   }
 
@@ -2947,6 +3146,7 @@ class DatabaseService {
     this.pinLookupFailedCount = 0;
     this.pinLookupLockedUntil = undefined;
     this.setCurrentUser(user);
+    void this.mintTillSessionInBackground(user.tenant_id, cleanPin);
     return { success: true, user };
   }
 
@@ -3071,7 +3271,7 @@ class DatabaseService {
         if (invalidHit && invalidHit.status === 'invalid') {
           const localHit = await this.findLocalCashierByPin(cashiers, cleanPin);
           if (localHit) {
-            return this.finishLocalPinMatch(localHit);
+            return this.finishLocalPinMatch(localHit, cleanPin);
           }
           return { success: false, message: invalidHit.message };
         }
@@ -3081,7 +3281,7 @@ class DatabaseService {
 
     const matched = await this.findLocalCashierByPin(cashiers, cleanPin);
     if (matched) {
-      return this.finishLocalPinMatch(matched);
+      return this.finishLocalPinMatch(matched, cleanPin);
     }
 
     if (!cashiers.some((c) => Boolean(c.pin_hash))) {
@@ -3119,7 +3319,8 @@ class DatabaseService {
   }
 
   private finishLocalPinMatch(
-    matched: UserAccount
+    matched: UserAccount,
+    cleanPin?: string
   ): { success: boolean; user?: UserAccount; message?: string } {
     if (matched.role !== 'cashier') {
       return {
@@ -3144,6 +3345,9 @@ class DatabaseService {
     this.pinLookupFailedCount = 0;
     this.pinLookupLockedUntil = undefined;
     this.setCurrentUser(matched);
+    if (cleanPin) {
+      void this.mintTillSessionInBackground(matched.tenant_id, cleanPin);
+    }
     return { success: true, user: matched };
   }
 
@@ -3608,7 +3812,7 @@ class DatabaseService {
    * not delete the shop's history.
    */
   public async logout(): Promise<void> {
-    this.tillSessionToken = null;
+    this.setTillSessionToken(null);
     this.setCurrentUser(null);
     if (typeof fetch === 'function') {
       void fetch('/api/pos/momo/till-session', {

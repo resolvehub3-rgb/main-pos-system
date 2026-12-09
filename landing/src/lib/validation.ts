@@ -121,6 +121,13 @@ export function validateOwnerStep(input: Pick<RegistrationInput, 'email' | 'pass
   return errors;
 }
 
+/** True only when every required Shop Owner Details field is filled and valid. */
+export function isOwnerStepComplete(
+  input: Pick<RegistrationInput, 'email' | 'password' | 'fullName' | 'phone'>,
+): boolean {
+  return !hasErrors(validateOwnerStep(input));
+}
+
 /** Validate Section 2 (Supermarket / shop name and city). */
 export function validateShopStep(input: Pick<RegistrationInput, 'shopName' | 'shopAddress'>): FieldErrors<RegistrationField> {
   const errors: FieldErrors<RegistrationField> = {};

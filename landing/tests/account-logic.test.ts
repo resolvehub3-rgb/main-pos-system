@@ -28,6 +28,7 @@ import {
   verificationParams,
 } from '../src/lib/hashRoute.ts';
 import {
+  isOwnerStepComplete,
   validateEmail,
   validateFullName,
   validateOwnerStep,
@@ -161,6 +162,27 @@ test('validation: registration aggregates per-field errors and two-step shop hel
     shopAddress: 'Accra, Ghana',
   });
   assert(Boolean(combinedMissingShop.shopName), 'combined validation requires shopName when field is present');
+
+  assertEqual(
+    isOwnerStepComplete({email: '', password: '', fullName: '', phone: ''}),
+    false,
+    'blank owner details cannot advance to Setup Shop',
+  );
+  assertEqual(
+    isOwnerStepComplete({
+      email: 'owner@shop.com',
+      password: 'short',
+      fullName: 'Yaw Boateng',
+      phone: '0241234567',
+    }),
+    false,
+    'incomplete password keeps Continue to Setup Shop disabled',
+  );
+  assertEqual(
+    isOwnerStepComplete(VALID_INPUT),
+    true,
+    'completed valid owner details unlock Continue to Setup Shop',
+  );
 });
 
 // ---------------------------------------------------------------------------

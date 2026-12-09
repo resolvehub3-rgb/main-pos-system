@@ -295,6 +295,8 @@ export interface Expense {
   amount: number;
   description: string;
   expense_date: string;
+  receipt_image_url?: string;
+  recorded_by_name?: string;
   created_at: string;
 }
 

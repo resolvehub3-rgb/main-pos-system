@@ -123,11 +123,10 @@ export const Header: React.FC<HeaderProps> = ({
       .slice(0, 2);
   };
 
-  // Customer-display status chip (the super admin keeps its own preview
-  // button below; cashiers and owners get the live connection chip, which
-  // doubles as the reopen/reconnect control).
+  // Customer-display status chip for shop owners; cashiers get the dedicated
+  // icon-only computer monitor button below in the navigation bar.
   const displayStatusChip =
-    currentRole !== 'super_admin' ? displayChip(customerDisplayStatus) : null;
+    currentRole === 'shop_owner' ? displayChip(customerDisplayStatus) : null;
 
   return (
     <header className="sticky top-0 z-40 bg-[#102A4C] text-white border-b border-slate-700/60 shadow-md">
@@ -204,7 +203,28 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {/* Customer display status → click to open / reconnect */}
+          {/* Cashier Dual Customer Screen icon-only button */}
+          {currentRole === 'cashier' && (
+            <button
+              type="button"
+              onClick={onOpenCustomerDisplay}
+              title={`Dual Customer Screen — ${customerDisplayConnectionLabel(customerDisplayStatus)}`}
+              aria-label="Dual Customer Screen"
+              className="flex items-center justify-center w-9 h-9 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 transition cursor-pointer"
+            >
+              <Monitor
+                className={`w-4 h-4 ${
+                  customerDisplayStatus === 'connected'
+                    ? 'text-emerald-400'
+                    : customerDisplayStatus === 'connecting' || customerDisplayStatus === 'blocked'
+                      ? 'text-amber-400'
+                      : 'text-[#F28C28]'
+                }`}
+              />
+            </button>
+          )}
+
+          {/* Customer display status chip for shop owners → click to open / reconnect */}
           {displayStatusChip && (
             <button
               onClick={onOpenCustomerDisplay}

@@ -130,7 +130,7 @@ export async function verifyTillSessionToken(
 export function buildTillCookieHeader(token: string, isHttps: boolean): string {
   const parts = [
     `${TILL_COOKIE_NAME}=${encodeURIComponent(token)}`,
-    'Path=/api/pos/momo',
+    'Path=/api/pos',
     `Max-Age=${TILL_TTL_SECONDS}`,
     'HttpOnly',
     isHttps ? 'SameSite=None' : 'SameSite=Lax',
@@ -144,7 +144,7 @@ export function buildTillCookieHeader(token: string, isHttps: boolean): string {
 export function buildClearTillCookieHeader(isHttps: boolean): string {
   const parts = [
     `${TILL_COOKIE_NAME}=`,
-    'Path=/api/pos/momo',
+    'Path=/api/pos',
     'Max-Age=0',
     'HttpOnly',
     isHttps ? 'SameSite=None' : 'SameSite=Lax',

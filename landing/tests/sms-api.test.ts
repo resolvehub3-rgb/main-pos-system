@@ -29,6 +29,7 @@ import {POST as testSmsPost} from '../api/sms/test.ts';
 import {GET as scheduledGet} from '../api/sms/run-scheduled.ts';
 import {POST as webhookPost} from '../api/sms/webhook.ts';
 import {POST as adminDeleteTenantPost} from '../api/admin/delete-tenant.ts';
+import {POST as posProvisionStaffPost} from '../api/pos/provision-staff.ts';
 import type {SmsDispatchConfig} from '../api/_lib/sms-env.ts';
 
 const TEST_TENANT_ID = '11111111-1111-4111-8111-111111111111';
@@ -853,4 +854,160 @@ test('Owner SMS settings and test SMS default to registered shop owner phone whe
     },
   );
 });
+
+test('POST /api/pos/provision-staff verifies shop owner, provisions Auth user + roster, and rolls back on failure', async () => {
+  const cfg = makeDispatchConfig();
+  const ownerJwt = await signHs256Jwt(
+    {
+      sub: TEST_USER_ID,
+      iss: `${cfg.supabaseUrl}/auth/v1`,
+      aud: 'authenticated',
+      role: 'authenticated',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    },
+    cfg.authJwtSecret!,
+  );
+
+  const createdId = '55555555-5555-4555-8555-555555555555';
+  let ownerAllowed = false;
+  let failUsersUpsert = false;
+  const upsertedTables: string[] = [];
+  const rolledBack: string[] = [];
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+
+    if (url.includes('/rest/v1/tenant_memberships') && method === 'GET') {
+      return new Response(
+        JSON.stringify(ownerAllowed ? [{tenant_id: TEST_TENANT_ID}] : []),
+        {status: 200},
+      );
+    }
+    if (url.includes('/rest/v1/tenants') && method === 'GET') {
+      return new Response(JSON.stringify([{id: TEST_TENANT_ID, name: 'Accra Mart'}]), {status: 200});
+    }
+    if (url.endsWith('/auth/v1/admin/users') && method === 'POST') {
+      return new Response(
+        JSON.stringify({id: createdId, created_at: '2026-12-09T00:00:00.000Z'}),
+        {status: 200},
+      );
+    }
+    if (url.includes(`/auth/v1/admin/users/${createdId}`) && method === 'DELETE') {
+      rolledBack.push('auth');
+      return new Response(JSON.stringify({}), {status: 200});
+    }
+    if (method === 'POST' && url.includes('/rest/v1/')) {
+      const headers = new Headers(init?.headers);
+      assertEqual(headers.get('content-type'), 'application/json');
+      const table = /\/rest\/v1\/([^?]+)/.exec(url)?.[1] ?? '';
+      if (table === 'users' && failUsersUpsert) {
+        return new Response(JSON.stringify({message: 'simulated failure'}), {status: 500});
+      }
+      upsertedTables.push(table);
+      return new Response(JSON.stringify([{}]), {status: 201});
+    }
+    if (method === 'DELETE' && url.includes('/rest/v1/')) {
+      const table = /\/rest\/v1\/([^?]+)/.exec(url)?.[1] ?? '';
+      rolledBack.push(table);
+      return new Response(null, {status: 204});
+    }
+    return new Response(JSON.stringify([]), {status: 200});
+  };
+
+  await withEnvAndFetch(
+    {
+      SUPABASE_URL: cfg.supabaseUrl,
+      SUPABASE_SERVICE_ROLE_KEY: cfg.supabaseServiceRoleKey,
+      SUPABASE_AUTH_JWT_SECRET: cfg.authJwtSecret,
+    },
+    mockFetch,
+    async () => {
+      const forbidden = await posProvisionStaffPost(
+        new Request('http://localhost/api/pos/provision-staff', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${ownerJwt}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            tenant_id: TEST_TENANT_ID,
+            full_name: 'Ama Cashier',
+            email: 'ama@accramart.com',
+            phone: '+233240000000',
+            password: 'password123',
+            role: 'cashier',
+          }),
+        }),
+      );
+      assertEqual(forbidden.status, 403);
+
+      ownerAllowed = true;
+      const superRoleRejected = await posProvisionStaffPost(
+        new Request('http://localhost/api/pos/provision-staff', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${ownerJwt}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            tenant_id: TEST_TENANT_ID,
+            full_name: 'Evil Admin',
+            email: 'evil@accramart.com',
+            phone: '',
+            password: 'password123',
+            role: 'super_admin',
+          }),
+        }),
+      );
+      assertEqual(superRoleRejected.status, 400);
+
+      const okRes = await posProvisionStaffPost(
+        new Request('http://localhost/api/pos/provision-staff', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${ownerJwt}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            tenant_id: TEST_TENANT_ID,
+            full_name: 'Ama Cashier',
+            email: 'ama@accramart.com',
+            phone: '+233240000000',
+            password: 'password123',
+            role: 'cashier',
+          }),
+        }),
+      );
+      assertEqual(okRes.status, 200);
+      const okData = (await okRes.json()) as {user_id: string};
+      assertEqual(okData.user_id, createdId);
+      assertEqual(upsertedTables.join(','), 'profiles,tenant_memberships,users');
+
+      failUsersUpsert = true;
+      const failedRes = await posProvisionStaffPost(
+        new Request('http://localhost/api/pos/provision-staff', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${ownerJwt}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            tenant_id: TEST_TENANT_ID,
+            full_name: 'Kojo Cashier',
+            email: 'kojo@accramart.com',
+            phone: '',
+            password: 'password123',
+            role: 'cashier',
+          }),
+        }),
+      );
+      assertEqual(failedRes.status, 500);
+      assert(rolledBack.includes('auth'));
+      assert(rolledBack.includes('profiles'));
+      assert(rolledBack.includes('tenant_memberships'));
+    },
+  );
+});
+
 

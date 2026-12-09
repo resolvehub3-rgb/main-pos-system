@@ -15,6 +15,7 @@ import {useCommerceConfig} from '../lib/useCommerceConfig';
 import {useHashRoute} from '../lib/useHashRoute';
 import {
   hasErrors,
+  isOwnerStepComplete,
   validateOwnerStep,
   validateRegistration,
   validateShopStep,
@@ -78,7 +79,18 @@ export default function RegisterPage() {
       }
     };
 
+  const handleOwnerFieldBlur = (field: 'fullName' | 'phone' | 'email' | 'password') => () => {
+    const ownerErrors = validateOwnerStep(values);
+    const val = values[field];
+    if ((typeof val === 'string' && val.trim() !== '') || errors[field]) {
+      setErrors((current) => ({...current, [field]: ownerErrors[field]}));
+    }
+  };
+
+  const ownerDetailsComplete = isOwnerStepComplete(values);
+
   function handleContinueToShop() {
+    if (!ownerDetailsComplete) return;
     setBanner(null);
     const ownerErrors = validateOwnerStep(values);
     if (hasErrors(ownerErrors)) {
@@ -217,27 +229,33 @@ export default function RegisterPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setErrors({});
-                  setStep(1);
+                  if (step === 2) {
+                    setErrors({});
+                    setStep(1);
+                  }
                 }}
-                className={`rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
+                className={`rounded-xl px-3 py-2 text-left transition-colors ${
                   step === 1
-                    ? 'bg-white text-navy-950 shadow-sm'
-                    : 'text-slate-600 hover:text-navy-950'
+                    ? 'bg-white text-navy-950 shadow-sm cursor-default'
+                    : 'text-slate-600 hover:text-navy-950 cursor-pointer'
                 }`}
               >
                 <span className="text-[11px] font-mono text-amber-700">1.</span> Shop Owner Details
               </button>
               <button
                 type="button"
-                onClick={handleContinueToShop}
-                className={`rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
+                disabled={step === 1}
+                aria-disabled={step === 1}
+                className={`rounded-xl px-3 py-2 text-left transition-colors ${
                   step === 2
                     ? 'bg-white text-navy-950 shadow-sm'
-                    : 'text-slate-600 hover:text-navy-950'
+                    : 'cursor-not-allowed text-slate-400 opacity-80'
                 }`}
               >
-                <span className="text-[11px] font-mono text-amber-700">2.</span> Setup Shop
+                <span className={`text-[11px] font-mono ${step === 2 ? 'text-amber-700' : 'text-slate-400'}`}>
+                  2.
+                </span>{' '}
+                Setup Shop
               </button>
             </div>
 
@@ -269,6 +287,7 @@ export default function RegisterPage() {
                     wrapperClassName="mt-0"
                     value={values.fullName}
                     onChange={set('fullName')}
+                    onBlur={handleOwnerFieldBlur('fullName')}
                     error={errors.fullName}
                   />
                   <TextField
@@ -281,6 +300,7 @@ export default function RegisterPage() {
                     wrapperClassName="mt-0"
                     value={values.phone}
                     onChange={set('phone')}
+                    onBlur={handleOwnerFieldBlur('phone')}
                     error={errors.phone}
                   />
                   <TextField
@@ -293,6 +313,7 @@ export default function RegisterPage() {
                     wrapperClassName="mt-0"
                     value={values.email}
                     onChange={set('email')}
+                    onBlur={handleOwnerFieldBlur('email')}
                     error={errors.email}
                   />
                   <TextField
@@ -305,6 +326,7 @@ export default function RegisterPage() {
                     wrapperClassName="mt-0"
                     value={values.password}
                     onChange={set('password')}
+                    onBlur={handleOwnerFieldBlur('password')}
                     error={errors.password}
                   />
                 </div>
@@ -315,8 +337,10 @@ export default function RegisterPage() {
                 </p>
 
                 <button
-                  type="submit"
-                  className="mt-6 w-full rounded-full bg-amber-700 px-6 py-3.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-amber-800 cursor-pointer"
+                  type="button"
+                  disabled={!ownerDetailsComplete}
+                  onClick={handleContinueToShop}
+                  className="mt-6 w-full rounded-full bg-amber-700 px-6 py-3.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-amber-800 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 cursor-pointer"
                 >
                   Continue to Setup Shop →
                 </button>

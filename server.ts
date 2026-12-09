@@ -41,6 +41,13 @@ import {POST as posMomoInitiatePost} from './landing/api/pos/momo/initiate.ts';
 import {GET as posMomoStatusGet} from './landing/api/pos/momo/status.ts';
 import {POST as posMomoCancelPost} from './landing/api/pos/momo/cancel.ts';
 import {POST as posMomoWebhookPost} from './landing/api/pos/momo/webhook.ts';
+import {POST as posProvisionStaffPost} from './landing/api/pos/provision-staff.ts';
+import {POST as posExpenseQrTokenPost} from './landing/api/pos/expenses/qr-token.ts';
+import {
+  GET as posExpenseSubmitGet,
+  POST as posExpenseSubmitPost,
+} from './landing/api/pos/expenses/submit.ts';
+import {GET as posExpenseListGet} from './landing/api/pos/expenses/list.ts';
 import {apiError} from './landing/api/_lib/http.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -162,6 +169,13 @@ async function start(): Promise<void> {
   apiRouter.all('/pos/momo/status', adapt(posMomoStatusGet));
   apiRouter.all('/pos/momo/cancel', adapt(posMomoCancelPost));
   apiRouter.all('/pos/momo/webhook', adapt(posMomoWebhookPost));
+  apiRouter.all('/pos/provision-staff', adapt(posProvisionStaffPost));
+  apiRouter.all('/pos/expenses/qr-token', adapt(posExpenseQrTokenPost));
+  apiRouter.all('/pos/expenses/submit', (req, res) => {
+    if (req.method.toUpperCase() === 'POST') return adapt(posExpenseSubmitPost)(req, res);
+    return adapt(posExpenseSubmitGet)(req, res);
+  });
+  apiRouter.all('/pos/expenses/list', adapt(posExpenseListGet));
   apiRouter.use((_req, res) => {
     void sendWebResponse(res, apiError(404, 'not_found', 'API endpoint not found.'));
   });

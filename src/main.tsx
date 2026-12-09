@@ -10,6 +10,9 @@ const App = lazy(() => import('./App.tsx'));
 const CustomerDisplayWindow = lazy(() =>
   import('./components/CustomerDisplayWindow.tsx').then((m) => ({default: m.CustomerDisplayWindow})),
 );
+const MobileExpensePage = lazy(() =>
+  import('./components/MobileExpensePage.tsx').then((m) => ({default: m.MobileExpensePage})),
+);
 const SplashScreen = lazy(() =>
   import('./components/SplashScreen.tsx').then((m) => ({default: m.SplashScreen})),
 );
@@ -46,6 +49,10 @@ const isCustomerDisplayView =
   typeof window !== 'undefined' &&
   new URLSearchParams(window.location.search).get('view') === 'customer-display';
 
+const isMobileExpenseView =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('view') === 'mobile-expense';
+
 const isPosRoute =
   typeof window !== 'undefined' && isPosAppPath(window.location.pathname);
 
@@ -61,6 +68,10 @@ createRoot(document.getElementById('root')!).render(
   isCustomerDisplayView ? (
     <Suspense fallback={<PosLoadingFallback />}>
       <CustomerDisplayWindow />
+    </Suspense>
+  ) : isMobileExpenseView ? (
+    <Suspense fallback={<PosLoadingFallback />}>
+      <MobileExpensePage />
     </Suspense>
   ) : isPosRoute ? (
     <Suspense fallback={<PosLoadingFallback />}>

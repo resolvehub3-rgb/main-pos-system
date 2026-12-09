@@ -56,6 +56,7 @@ async function call(cfg: CommerceConfig, options: CallOptions): Promise<{status:
   const headers: Record<string, string> = {
     apikey: cfg.supabaseServiceRoleKey,
     authorization: `Bearer ${cfg.supabaseServiceRoleKey}`,
+    ...(options.body === undefined ? {} : {'content-type': 'application/json'}),
     ...options.headers,
   };
 
@@ -161,6 +162,36 @@ export async function updateRows<T>(
   });
   if (!Array.isArray(data)) return [];
   return data as T[];
+}
+
+/** UPSERT a row using PostgREST merge-duplicates on `onConflict` columns. */
+export async function upsertRow<T>(
+  cfg: CommerceConfig,
+  table: string,
+  row: Record<string, unknown>,
+  onConflict: string,
+): Promise<T[]> {
+  assertTable(table);
+  const params = new URLSearchParams({on_conflict: onConflict});
+  const url = `${cfg.supabaseUrl}/rest/v1/${table}?${params.toString()}`;
+  const {data} = await call(cfg, {
+    method: 'POST',
+    url,
+    body: row,
+    headers: {prefer: 'return=representation,resolution=merge-duplicates'},
+  });
+  if (!Array.isArray(data)) return [];
+  return data as T[];
+}
+
+/** DELETE rows matching `query`. */
+export async function deleteRows(cfg: CommerceConfig, table: string, query: string): Promise<void> {
+  assertTable(table);
+  if (!query) {
+    throw new BackendError(`refusing unfiltered delete on ${table}`, 500);
+  }
+  const url = `${cfg.supabaseUrl}/rest/v1/${table}?${query}`;
+  await call(cfg, {method: 'DELETE', url});
 }
 
 /**

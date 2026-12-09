@@ -406,14 +406,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           placeholder="•••••"
                           value={cashierPin}
                           onChange={(e) => handleCashierPinChange(e.target.value)}
-                          className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-center font-mono text-lg font-black tracking-[0.45em] text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F28C28] focus:bg-white transition disabled:opacity-60"
+                          className="w-full pl-10 pr-10 py-3 bg-slate-50 border-2 border-slate-300 rounded-xl text-center font-mono text-2xl font-black tracking-[0.5em] text-slate-950 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#F28C28] focus:border-[#F28C28] focus:bg-white transition disabled:opacity-60"
                         />
                         <button
                           type="button"
                           onClick={() => setShowCashierPin((v) => !v)}
                           aria-label={showCashierPin ? 'Hide PIN' : 'Show PIN'}
                           title={showCashierPin ? 'Hide PIN' : 'Show PIN'}
-                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 cursor-pointer"
                         >
                           {showCashierPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
@@ -424,14 +424,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     </div>
 
                     {/* Touch-friendly 5-digit POS keypad */}
-                    <div className="grid grid-cols-3 gap-2 pt-1">
+                    <div className="grid grid-cols-3 gap-2.5 pt-1">
                       {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
                         <button
                           key={digit}
                           type="button"
                           disabled={loading}
                           onClick={() => appendPinDigit(digit)}
-                          className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-900 font-bold text-base transition cursor-pointer disabled:opacity-50"
+                          className="py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 border border-slate-300/90 shadow-xs text-slate-950 font-black text-2xl tabular-nums leading-none transition cursor-pointer disabled:opacity-50"
                         >
                           {digit}
                         </button>
@@ -444,7 +444,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                           setErrorMsg('');
                           pinInputRef.current?.focus();
                         }}
-                        className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs transition cursor-pointer disabled:opacity-50"
+                        className="py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 border border-slate-300/90 shadow-xs text-slate-800 font-extrabold text-sm tracking-wide transition cursor-pointer disabled:opacity-50"
                       >
                         Clear
                       </button>
@@ -452,7 +452,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         type="button"
                         disabled={loading}
                         onClick={() => appendPinDigit('0')}
-                        className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-900 font-bold text-base transition cursor-pointer disabled:opacity-50"
+                        className="py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 border border-slate-300/90 shadow-xs text-slate-950 font-black text-2xl tabular-nums leading-none transition cursor-pointer disabled:opacity-50"
                       >
                         0
                       </button>
@@ -461,9 +461,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         disabled={loading}
                         aria-label="Backspace"
                         onClick={() => updateCashierPin(cashierPinRef.current.slice(0, -1))}
-                        className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center transition cursor-pointer disabled:opacity-50"
+                        className="py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:bg-slate-300 border border-slate-300/90 shadow-xs text-slate-900 font-bold flex items-center justify-center transition cursor-pointer disabled:opacity-50"
                       >
-                        <Delete className="w-4 h-4" />
+                        <Delete className="w-5 h-5 stroke-[2.5]" />
                       </button>
                     </div>
 

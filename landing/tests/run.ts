@@ -19,6 +19,7 @@ import './nav-account.test.ts';
 import './sms-api.test.ts';
 import './account-sms.test.ts';
 import './pos-momo.test.ts';
+import './expense-qr.test.ts';
 import {runAll} from './harness.ts';
 
 console.log('SamTill commerce — local unit tests\n');

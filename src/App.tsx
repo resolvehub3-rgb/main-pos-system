@@ -814,7 +814,6 @@ export default function App() {
               onCancelSignOut={() => setPendingSignOut(false)}
               idleWarningSeconds={idleWarningSeconds}
               onDismissIdleWarning={resetIdleActivity}
-              onLockTillNow={() => performAutoLockLogout('manual')}
               onCompleteSale={handleCompleteSale}
               onPrintLastReceipt={(sale, opts) =>
                 setActiveReceipt({ sale, autoPrint: Boolean(opts?.autoPrint) })
@@ -854,7 +853,6 @@ export default function App() {
             onCancelSignOut={() => setPendingSignOut(false)}
             idleWarningSeconds={idleWarningSeconds}
             onDismissIdleWarning={resetIdleActivity}
-            onLockTillNow={() => performAutoLockLogout('manual')}
             onCompleteSale={handleCompleteSale}
             onPrintLastReceipt={(sale, opts) =>
               setActiveReceipt({ sale, autoPrint: Boolean(opts?.autoPrint) })

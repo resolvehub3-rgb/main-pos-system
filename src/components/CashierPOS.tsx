@@ -34,16 +34,16 @@ import {
   XCircle,
   RefreshCw,
   ShieldCheck,
+  QrCode,
 } from 'lucide-react';
+import { ExpenseQrModal } from './ExpenseQrModal';
 import confetti from 'canvas-confetti';
 import { formatGHS, calculateCartTotals, calculateCashChange } from '../lib/money';
 import { playScannerBeep, playSaleChime } from '../lib/sound';
 import { findProductByBarcode } from '../lib/barcode';
 import { useTerminalSettings } from '../lib/terminalSettings';
-import { formatAutoLockDuration } from '../lib/autoLock';
 import { useCustomerDisplayConnection } from '../lib/customerDisplayStatus';
 import {
-  isDesktopApp,
   openCashDrawer,
   shouldOpenDrawerForSale,
   useBridgeStatus,
@@ -107,8 +107,6 @@ interface CashierPOSProps {
   idleWarningSeconds?: number | null;
   /** Reset inactivity timer when the operator clicks "Stay Signed In". */
   onDismissIdleWarning?: () => void;
-  /** Immediately lock the till (logs out to the 5-digit PIN login screen). */
-  onLockTillNow?: () => void;
 }
 
 export const CashierPOS: React.FC<CashierPOSProps> = ({
@@ -126,7 +124,6 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   onCancelSignOut,
   idleWarningSeconds = null,
   onDismissIdleWarning,
-  onLockTillNow,
 }) => {
   // Navigation Tabs for Cashier
   const [activeTab, setActiveTab] = useState<'pos' | 'history' | 'checker' | 'shift'>('pos');
@@ -194,6 +191,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
   // an open shift, so a till that cannot open one has nothing to reconcile.
   const [showOpenShiftModal, setShowOpenShiftModal] = useState(false);
   const [openingFloat, setOpeningFloat] = useState<string>('');
+  const [showExpenseQrModal, setShowExpenseQrModal] = useState(false);
 
   // Price checker state
   const [checkerQuery, setCheckerQuery] = useState('');
@@ -279,19 +277,8 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       )
     : [];
 
-  // Who is actually signed on to this till, and whether their till is open.
-  // The sidebar footer used to print a fixed placeholder name and initials
-  // regardless of the account, so every till claimed to belong to the same
-  // person — and claimed a shift was open even when none was.
+  // Who is actually signed on to this till.
   const signedInCashier = db.getCurrentUser();
-  const cashierInitials =
-    signedInCashier?.full_name
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((part) => part.charAt(0).toUpperCase())
-      .join('') || '?';
 
   // Filter products by search and category
   const filteredProducts = products.filter((p) => {
@@ -811,6 +798,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
       !showCashMovementModal &&
       !showCloseShiftModal &&
       !showOpenShiftModal &&
+      !showExpenseQrModal &&
       !discountItem &&
       !printingSale
     ) {
@@ -824,6 +812,7 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
     showCashMovementModal,
     showCloseShiftModal,
     showOpenShiftModal,
+    showExpenseQrModal,
     discountItem,
     printingSale,
   ]);
@@ -1063,139 +1052,43 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
                 </button>
               );
             })}
+
+            <div className="pt-2 mt-2 border-t border-slate-800/80">
+              <button
+                type="button"
+                onClick={() => setShowExpenseQrModal(true)}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold transition hover:bg-slate-800/80 hover:text-white text-slate-300 border border-slate-800 cursor-pointer"
+              >
+                <div className="flex items-center gap-3">
+                  <QrCode className="w-4 h-4 text-[#F28C28]" />
+                  <div className="text-left">
+                    <p className="leading-none text-white">Expense QR</p>
+                    <p className="text-[10px] mt-0.5 font-normal text-slate-400">
+                      Phone Cam Submit
+                    </p>
+                  </div>
+                </div>
+              </button>
+            </div>
           </nav>
         </div>
 
-        {/* Current Cashier info footer & Customer Display shortcut */}
+        {/* Current Cashier sidebar footer */}
         <div className="p-3 border-t border-slate-800 bg-slate-900/60 space-y-2.5">
-          {onLockTillNow && (
+          {bridgeStatus.state === 'online' && terminalSettings.cash_drawer_enabled && (
             <button
               type="button"
-              onClick={onLockTillNow}
-              title="Log out and require 5-digit cashier PIN to resume"
-              className="w-full flex items-center justify-between gap-2 py-2 px-3 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition cursor-pointer"
+              onClick={() => void handlePopCashDrawer(false)}
+              disabled={drawerBusy}
+              className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold transition disabled:opacity-50"
             >
-              <span className="flex items-center gap-2">
-                <Lock className="w-3.5 h-3.5 text-[#F28C28]" />
-                <span>Lock Till</span>
-              </span>
-              <span className="text-[10px] font-semibold text-slate-400">
-                {formatAutoLockDuration(terminalSettings.auto_lock_minutes)}
-              </span>
+              <DollarSign className="w-3.5 h-3.5 text-[#F28C28]" />
+              <span>{drawerBusy ? 'Opening Drawer…' : 'Open Cash Drawer'}</span>
             </button>
           )}
 
-          <button
-            onClick={onOpenCustomerDisplay}
-            title={
-              displayConnection === 'connected'
-                ? 'Customer display is live — click to focus it'
-                : 'Open / reconnect the customer display window'
-            }
-            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition"
-          >
-            <Monitor className="w-3.5 h-3.5 text-[#F28C28]" />
-            <span>Dual Customer Screen</span>
-          </button>
-
-          {/* Connection status: the display heartbeats every few seconds, so
-              this reflects reality — and clicking it reopens a window the
-              cashier (or Windows) closed. Checkout never depends on it. */}
-          <p
-            className={`flex items-center gap-1.5 text-[10px] font-bold ${
-              displayConnection === 'connected'
-                ? 'text-emerald-400'
-                : displayConnection === 'blocked'
-                  ? 'text-amber-400'
-                  : 'text-slate-400'
-            }`}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                displayConnection === 'connected'
-                  ? 'bg-emerald-400 animate-pulse'
-                  : displayConnection === 'connecting'
-                    ? 'bg-amber-400 animate-pulse'
-                    : displayConnection === 'blocked'
-                      ? 'bg-amber-500'
-                      : 'bg-slate-500'
-              }`}
-            />
-            {displayConnection === 'connected'
-              ? 'Customer screen live'
-              : displayConnection === 'connecting'
-                ? 'Customer screen opening…'
-                : displayConnection === 'blocked'
-                  ? 'Blocked — click to allow'
-                  : displayConnection === 'off'
-                    ? 'Dual screen off (opens on click)'
-                    : 'Customer screen not open'}
-          </p>
-
-          {/* Real-time thermal printer & cash drawer bridge status */}
-          <div className="pt-1 border-t border-slate-800/80 space-y-1.5">
-            <p
-              className={`flex items-center gap-1.5 text-[10px] font-bold ${
-                bridgeStatus.state === 'online'
-                  ? 'text-emerald-400'
-                  : bridgeStatus.state === 'unknown'
-                    ? 'text-slate-400'
-                    : 'text-amber-400'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  bridgeStatus.state === 'online'
-                    ? 'bg-emerald-400 animate-pulse'
-                    : bridgeStatus.state === 'unknown'
-                      ? 'bg-slate-500 animate-pulse'
-                      : 'bg-amber-500'
-                }`}
-              />
-              {bridgeStatus.state === 'online'
-                ? `${isDesktopApp() ? 'Desktop Hardware Live' : 'Printer & Drawer live'} (${bridgeStatus.transport})`
-                : bridgeStatus.state === 'unknown'
-                  ? 'Checking printer hardware…'
-                  : 'Browser print fallback'}
-            </p>
-            {bridgeStatus.state === 'online' && terminalSettings.cash_drawer_enabled && (
-              <button
-                type="button"
-                onClick={() => void handlePopCashDrawer(false)}
-                disabled={drawerBusy}
-                className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold transition disabled:opacity-50"
-              >
-                <DollarSign className="w-3.5 h-3.5 text-[#F28C28]" />
-                <span>{drawerBusy ? 'Opening Drawer…' : 'Open Cash Drawer'}</span>
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2.5 pt-1">
-            <div className="w-8 h-8 rounded-full bg-orange-500/20 text-[#F28C28] font-black text-xs flex items-center justify-center">
-              {cashierInitials}
-            </div>
-            <div className="overflow-hidden">
-              <p className="text-xs font-bold text-white truncate">
-                {signedInCashier?.full_name || 'Cashier'}
-              </p>
-              <p
-                className={`text-[10px] flex items-center gap-1 font-semibold ${
-                  currentShift ? 'text-emerald-400' : 'text-amber-400'
-                }`}
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full animate-pulse ${
-                    currentShift ? 'bg-emerald-400' : 'bg-amber-400'
-                  }`}
-                ></span>
-                {currentShift ? 'Shift Open • Ready' : 'No Open Shift'}
-              </p>
-            </div>
-          </div>
-
           {/* Printer & audio are configured by the shop owner only */}
-          <div className="flex items-center gap-2 pt-1.5 border-t border-slate-800 text-[10px] text-slate-400">
+          <div className="flex items-center gap-2 text-[10px] text-slate-400">
             <Printer className="w-3.5 h-3.5 text-slate-500" />
             <span>Printer &amp; audio set by the store owner</span>
           </div>
@@ -2774,6 +2667,17 @@ export const CashierPOS: React.FC<CashierPOSProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {showExpenseQrModal && (
+        <ExpenseQrModal
+          tenantId={currentTenant.id}
+          shopName={currentTenant.name}
+          shiftId={currentShift?.id}
+          userId={signedInCashier?.id}
+          cashierName={signedInCashier?.full_name || 'Cashier'}
+          onClose={() => setShowExpenseQrModal(false)}
+        />
       )}
     </div>
   );

@@ -277,6 +277,8 @@ export function adoptExpense(raw: Record<string, unknown>): Expense {
     amount: number(raw.amount),
     description: text(raw.description),
     expense_date: text(raw.expense_date),
+    receipt_image_url: optionalText(raw.receipt_image_url),
+    recorded_by_name: optionalText(raw.recorded_by_name),
     created_at: text(raw.created_at),
   };
 }

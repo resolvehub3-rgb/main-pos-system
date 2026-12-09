@@ -83,11 +83,11 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   const [showQuickCategory, setShowQuickCategory] = useState(false);
   const [quickCategoryName, setQuickCategoryName] = useState('');
   const [quickCategoryError, setQuickCategoryError] = useState('');
-  const [costPrice, setCostPrice] = useState('5.00');
-  const [sellingPrice, setSellingPrice] = useState('7.50');
-  const [stockQuantity, setStockQuantity] = useState('50');
-  const [minStock, setMinStock] = useState('10');
-  const [unit, setUnit] = useState('Pack');
+  const [costPrice, setCostPrice] = useState('');
+  const [sellingPrice, setSellingPrice] = useState('');
+  const [stockQuantity, setStockQuantity] = useState('');
+  const [minStock, setMinStock] = useState('1');
+  const [unit, setUnit] = useState('');
 
   // Barcode capture state: method chooser, live camera scanner, feedback.
   const [showScanMenu, setShowScanMenu] = useState(false);
@@ -246,6 +246,8 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       finalCategoryName = shopCategories.find((c) => c.id === finalCategoryId)?.name;
     }
 
+    const parsedMinStock = parseInt(minStock, 10);
+
     onAddProduct({
       tenant_id: tenantId,
       name: name.trim(),
@@ -256,7 +258,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       cost_price: parseFloat(costPrice) || 0,
       selling_price: parseFloat(sellingPrice) || 0,
       stock_quantity: parseInt(stockQuantity, 10) || 0,
-      min_stock_threshold: parseInt(minStock, 10) || 5,
+      min_stock_threshold: Number.isFinite(parsedMinStock) && parsedMinStock >= 1 ? parsedMinStock : 1,
       image_url: imageUrl || PLACEHOLDER_IMAGE,
       unit,
       is_active: true,
@@ -272,6 +274,11 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     setQuickCategoryName('');
     setShowQuickCategory(false);
     setQuickCategoryError('');
+    setCostPrice('');
+    setSellingPrice('');
+    setStockQuantity('');
+    setMinStock('1');
+    setUnit('');
     setSubmitError('');
   };
 
@@ -487,12 +494,14 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
             </div>
 
             <div>
-              <label className="block font-bold mb-1">Unit</label>
+              <label className="block font-bold mb-1">Unit *</label>
               <select
+                required
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
                 className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-semibold text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
               >
+                <option value="">Select unit</option>
                 <option value="Pack">Pack</option>
                 <option value="Bottle">Bottle</option>
                 <option value="Tin">Tin</option>
@@ -512,7 +521,9 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               <input
                 type="number"
                 step="0.01"
+                min="0"
                 required
+                placeholder="0.00"
                 value={costPrice}
                 onChange={(e) => setCostPrice(e.target.value)}
                 className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
@@ -524,7 +535,9 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               <input
                 type="number"
                 step="0.01"
+                min="0"
                 required
+                placeholder="0.00"
                 value={sellingPrice}
                 onChange={(e) => setSellingPrice(e.target.value)}
                 className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-black text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
@@ -538,7 +551,9 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               <label className="block font-bold mb-1">Initial Stock Qty</label>
               <input
                 type="number"
+                min="0"
                 required
+                placeholder="0"
                 value={stockQuantity}
                 onChange={(e) => setStockQuantity(e.target.value)}
                 className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-slate-900 focus:ring-2 focus:ring-[#F28C28] focus:outline-none"
@@ -549,6 +564,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               <label className="block font-bold mb-1">Low Stock Alert Qty</label>
               <input
                 type="number"
+                min="1"
                 required
                 value={minStock}
                 onChange={(e) => setMinStock(e.target.value)}

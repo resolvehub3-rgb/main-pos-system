@@ -39,6 +39,8 @@ import {
   Copy,
   Check,
   Lock,
+  Camera,
+  X,
 } from 'lucide-react';
 import {
   BarChart,
@@ -323,8 +325,9 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
   const [custPhone, setCustPhone] = useState('024 ');
   const [custEmail, setCustEmail] = useState('');
 
-  // Expense modal
+  // Expense modal & receipt preview lightbox
   const [showAddExpenseModal, setShowAddExpenseModal] = useState(false);
+  const [selectedExpenseReceipt, setSelectedExpenseReceipt] = useState<Expense | null>(null);
   const [expCategory, setExpCategory] = useState('Utilities');
   const [expPaymentMethod, setExpPaymentMethod] = useState<'cash' | 'mobile_money' | 'bank_transfer'>('cash');
   const [expAmount, setExpAmount] = useState('150.00');
@@ -367,6 +370,17 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
       return prev.month === next.month && prev.cashier === next.cashier ? prev : next;
     });
   }, [currentTenant.id]);
+
+  // Keep mobile-submitted cashier expenses & receipt photos in sync alongside
+  // Supabase Realtime Broadcast + postgres_changes subscriptions.
+  useEffect(() => {
+    void db.refreshExpenses(currentTenant.id);
+    if (activeMenu !== 'expenses') return;
+    const timer = window.setInterval(() => {
+      void db.refreshExpenses(currentTenant.id);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [currentTenant.id, activeMenu]);
 
   const applySalesView = (patch: Partial<SalesViewFilters>) => {
     const next = { ...salesView, ...patch };
@@ -1951,12 +1965,16 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                               {resettingPinId === s.id ? 'Generating…' : 'New 5-Digit PIN'}
                             </button>
                           )}
-                          <button
-                            onClick={() => db.toggleUserStatus(s.id)}
-                            className="text-[#F28C28] font-bold hover:underline"
-                          >
-                            {s.is_active ? 'Disable' : 'Enable'}
-                          </button>
+                          {s.role !== 'shop_owner' &&
+                            s.role !== 'super_admin' &&
+                            s.id !== db.getCurrentUser()?.id && (
+                              <button
+                                onClick={() => db.toggleUserStatus(s.id)}
+                                className="text-[#F28C28] font-bold hover:underline"
+                              >
+                                {s.is_active ? 'Disable' : 'Enable'}
+                              </button>
+                            )}
                           {/*
                             Deletable by anyone but yourself — the service also
                             refuses super admins. Both guards are hidden here so
@@ -1984,11 +2002,11 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
         {/* 7. EXPENSES PAGE */}
         {activeMenu === 'expenses' && (
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
                 <h3 className="text-lg font-black text-slate-900">Store Operational Expenses</h3>
                 <p className="text-xs text-slate-500">
-                  Utilities, packaging bags, till paper rolls, and shop maintenance
+                  Live feed of owner-recorded expenses and cashier mobile QR receipt submissions
                 </p>
               </div>
               <div className="flex items-center gap-3">
@@ -2009,27 +2027,72 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-100 text-slate-400 font-semibold">
-                    <th className="pb-3">Date</th>
-                    <th className="pb-3">Category</th>
-                    <th className="pb-3">Description</th>
+                    <th className="pb-3 pr-3">Date</th>
+                    <th className="pb-3 pr-3">Submitted By</th>
+                    <th className="pb-3 pr-3">Category</th>
+                    <th className="pb-3 pr-3">Payment</th>
+                    <th className="pb-3 pr-3">Description</th>
+                    <th className="pb-3 pr-3">Receipt</th>
                     <th className="pb-3 text-right">Amount (GHS)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {expenses.map((e) => (
-                    <tr key={e.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 text-slate-500">{e.expense_date}</td>
-                      <td className="py-3 font-bold text-slate-800">
-                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                          {e.category}
-                        </span>
-                      </td>
-                      <td className="py-3 text-slate-700">{e.description}</td>
-                      <td className="py-3 text-right font-black text-rose-600">
-                        {formatGHS(e.amount)}
+                  {expenses.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-400 font-medium">
+                        No operational expenses recorded yet.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    expenses.map((e) => {
+                      const paymentLabel =
+                        e.payment_method === 'mobile_money'
+                          ? 'Mobile Money'
+                          : e.payment_method === 'bank_transfer'
+                            ? 'Bank Transfer'
+                            : 'Cash';
+                      return (
+                        <tr key={e.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 pr-3 text-slate-500 whitespace-nowrap">{e.expense_date}</td>
+                          <td className="py-3 pr-3 whitespace-nowrap">
+                            {e.recorded_by_name ? (
+                              <span className="font-semibold text-slate-800">{e.recorded_by_name}</span>
+                            ) : (
+                              <span className="text-slate-400">Owner</span>
+                            )}
+                          </td>
+                          <td className="py-3 pr-3 font-bold text-slate-800 whitespace-nowrap">
+                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                              {e.category}
+                            </span>
+                          </td>
+                          <td className="py-3 pr-3 text-slate-600 whitespace-nowrap">
+                            <span className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200 font-medium">
+                              {paymentLabel}
+                            </span>
+                          </td>
+                          <td className="py-3 pr-3 text-slate-700">{e.description}</td>
+                          <td className="py-3 pr-3 whitespace-nowrap">
+                            {e.receipt_image_url ? (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedExpenseReceipt(e)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold transition"
+                              >
+                                <Camera className="w-3.5 h-3.5" />
+                                <span>View Receipt</span>
+                              </button>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-3 text-right font-black text-rose-600 whitespace-nowrap">
+                            {formatGHS(e.amount)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -2906,6 +2969,64 @@ export const ShopOwnerDashboard: React.FC<ShopOwnerDashboardProps> = ({
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* Expense Receipt Preview Modal */}
+        {selectedExpenseReceipt && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setSelectedExpenseReceipt(null)}
+          >
+            <div
+              className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200"
+              onClick={(evt) => evt.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">Captured Expense Receipt</h3>
+                  <p className="text-xs text-slate-500">
+                    {selectedExpenseReceipt.recorded_by_name
+                      ? `Submitted by ${selectedExpenseReceipt.recorded_by_name}`
+                      : 'Submitted by Owner'}{' '}
+                    • {selectedExpenseReceipt.expense_date}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedExpenseReceipt(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                  aria-label="Close receipt preview"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="bg-slate-950 flex items-center justify-center p-3">
+                {selectedExpenseReceipt.receipt_image_url && (
+                  <img
+                    src={selectedExpenseReceipt.receipt_image_url}
+                    alt={`Receipt for ${selectedExpenseReceipt.description}`}
+                    className="max-h-[60vh] w-auto rounded-lg object-contain"
+                  />
+                )}
+              </div>
+
+              <div className="p-4 bg-slate-50 border-t border-slate-100 grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-400 font-semibold block">Category</span>
+                  <span className="font-bold text-slate-800">{selectedExpenseReceipt.category}</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-slate-400 font-semibold block">Amount</span>
+                  <span className="font-black text-rose-600">{formatGHS(selectedExpenseReceipt.amount)}</span>
+                </div>
+                <div className="col-span-2">
+                  <span className="text-slate-400 font-semibold block">Description</span>
+                  <span className="font-medium text-slate-800">{selectedExpenseReceipt.description}</span>
+                </div>
+              </div>
             </div>
           </div>
         )}

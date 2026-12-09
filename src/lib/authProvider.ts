@@ -375,6 +375,11 @@ export async function setCashierPinWithSupabase(
 }
 
 export interface StaffProvisionClient {
+  auth?: {
+    getSession?: () => Promise<{
+      data: { session: { access_token?: string } | null };
+    }>;
+  };
   functions: {
     invoke(
       name: string,
@@ -465,11 +470,82 @@ export async function formatStaffProvisionError(
   return `Could not create the staff login: ${error.message}`;
 }
 
+async function tryFirstPartyStaffProvision(
+  client: StaffProvisionClient,
+  payload: Record<string, string>
+): Promise<StaffProvisionResult | null> {
+  if (
+    typeof window === 'undefined' ||
+    typeof fetch !== 'function' ||
+    typeof window.location?.origin !== 'string' ||
+    !/^https?:/i.test(window.location.origin) ||
+    typeof client.auth?.getSession !== 'function'
+  ) {
+    return null;
+  }
+
+  let accessToken = '';
+  try {
+    const { data } = await client.auth.getSession();
+    accessToken = data.session?.access_token ?? '';
+  } catch {
+    return null;
+  }
+  if (!accessToken) return null;
+
+  try {
+    const response = await fetch(`${window.location.origin}/api/pos/provision-staff`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    let body: { user_id?: unknown; error?: unknown; message?: unknown } | null = null;
+    try {
+      body = (await response.json()) as { user_id?: unknown; error?: unknown; message?: unknown };
+    } catch {
+      body = null;
+    }
+
+    if (response.ok) {
+      const userId = typeof body?.user_id === 'string' ? body.user_id : '';
+      if (!userId) {
+        return {
+          ok: false,
+          message: 'The staff provisioning service returned no account ID. The cashier was not added.',
+        };
+      }
+      return { ok: true, userId };
+    }
+
+    // Fall back to the Supabase Edge Function when the static host does not expose
+    // `/api` or when the server does not hold `SUPABASE_SERVICE_ROLE_KEY`.
+    const errCode = typeof body?.error === 'string' ? body.error : '';
+    if (
+      response.status === 404 ||
+      (response.status === 503 && errCode === 'commerce_not_configured')
+    ) {
+      return null;
+    }
+
+    const msg = typeof body?.message === 'string' && body.message.trim()
+      ? body.message
+      : `Could not create the staff login (HTTP ${response.status}).`;
+    return { ok: false, message: msg };
+  } catch {
+    // Same-origin /api unreachable (e.g. Electron or offline): fall back to Edge Function.
+    return null;
+  }
+}
+
 /**
- * Provision a login through the trusted server-side Admin API function.
+ * Provision a login through the trusted server-side Admin API endpoint or Edge Function.
  *
  * A browser client cannot create Supabase Auth users with the shop owner's
- * session. The function verifies the owner, creates the Auth identity, then
+ * session. The server verifies the owner, creates the Auth identity, then
  * links its UUID to the shop roster and membership before returning success.
  */
 export async function provisionStaffWithSupabase(
@@ -483,18 +559,25 @@ export async function provisionStaffWithSupabase(
     role: 'cashier' | 'shop_owner';
   }
 ): Promise<StaffProvisionResult> {
+  const payload: Record<string, string> = {
+    tenant_id: params.tenantId,
+    full_name: params.fullName,
+    email: params.email,
+    phone: params.phone,
+    password: params.password,
+    role: params.role,
+  };
+
+  const apiResult = await tryFirstPartyStaffProvision(client, payload);
+  if (apiResult !== null) {
+    return apiResult;
+  }
+
   let data: unknown;
   let error: { message: string; context?: unknown } | null = null;
   try {
     ({ data, error } = await client.functions.invoke('provision-staff', {
-      body: {
-        tenant_id: params.tenantId,
-        full_name: params.fullName,
-        email: params.email,
-        phone: params.phone,
-        password: params.password,
-        role: params.role,
-      },
+      body: payload,
     }));
   } catch (err) {
     return {
