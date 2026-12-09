@@ -154,10 +154,49 @@ test('public-config: resolves runtime Supabase URL and anon key when VITE_ or no
         configured: boolean;
         supabaseUrl: string;
         supabaseAnonKey: string;
+        posConfigured: boolean;
+        posSupabaseUrl: string;
+        posSupabaseAnonKey: string;
       };
       assertEqual(body.configured, true);
       assertEqual(body.supabaseUrl, HTTPS_SUPABASE_URL);
       assertEqual(body.supabaseAnonKey, FAKE_ANON_KEY);
+      assertEqual(body.posConfigured, true);
+      assertEqual(body.posSupabaseUrl, HTTPS_SUPABASE_URL);
+      assertEqual(body.posSupabaseAnonKey, FAKE_ANON_KEY);
+    },
+  );
+});
+
+test('public-config: separates split commerce and POS Supabase configs cleanly', async () => {
+  const commerceUrl = 'https://commerce-project.supabase.co';
+  const commerceKey = ['sb', 'publishable', 'commerce-key-00000000'].join('_');
+  await withCustomEnv(
+    {
+      SUPABASE_COMMERCE_URL: commerceUrl,
+      SUPABASE_COMMERCE_ANON_KEY: commerceKey,
+      SUPABASE_URL: HTTPS_SUPABASE_URL,
+      SUPABASE_ANON_KEY: FAKE_ANON_KEY,
+    },
+    async () => {
+      const response = publicConfigGet(
+        new Request('http://localhost:3000/api/public-config', {method: 'GET'}),
+      );
+      assertEqual(response.status, 200);
+      const body = (await response.json()) as {
+        configured: boolean;
+        supabaseUrl: string;
+        supabaseAnonKey: string;
+        posConfigured: boolean;
+        posSupabaseUrl: string;
+        posSupabaseAnonKey: string;
+      };
+      assertEqual(body.configured, true);
+      assertEqual(body.supabaseUrl, commerceUrl);
+      assertEqual(body.supabaseAnonKey, commerceKey);
+      assertEqual(body.posConfigured, true);
+      assertEqual(body.posSupabaseUrl, HTTPS_SUPABASE_URL);
+      assertEqual(body.posSupabaseAnonKey, FAKE_ANON_KEY);
     },
   );
 });
@@ -177,9 +216,13 @@ test('public-config: refuses sb_secret_ keys, service_role JWTs, and placeholder
         configured: boolean;
         supabaseUrl: string;
         supabaseAnonKey: string;
+        posConfigured: boolean;
+        posSupabaseAnonKey: string;
       };
       assertEqual(body.configured, false);
       assertEqual(body.supabaseAnonKey, '');
+      assertEqual(body.posConfigured, false);
+      assertEqual(body.posSupabaseAnonKey, '');
     },
   );
 
@@ -192,10 +235,16 @@ test('public-config: refuses sb_secret_ keys, service_role JWTs, and placeholder
       const response = publicConfigGet(
         new Request('http://localhost:3000/api/public-config', {method: 'GET'}),
       );
-      const body = (await response.json()) as {configured: boolean; supabaseUrl: string; supabaseAnonKey: string};
+      const body = (await response.json()) as {
+        configured: boolean;
+        supabaseUrl: string;
+        supabaseAnonKey: string;
+        posConfigured: boolean;
+      };
       assertEqual(body.configured, false);
       assertEqual(body.supabaseUrl, '');
       assertEqual(body.supabaseAnonKey, '');
+      assertEqual(body.posConfigured, false);
     },
   );
 });

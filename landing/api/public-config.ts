@@ -66,18 +66,31 @@ export function resolvePublicSupabaseConfig(): {
   configured: boolean;
   supabaseUrl: string;
   supabaseAnonKey: string;
+  posConfigured: boolean;
+  posSupabaseUrl: string;
+  posSupabaseAnonKey: string;
 } {
+  const rawPosUrl =
+    cleanPlaceholder(readEnv('VITE_SUPABASE_URL'), 'your-project.supabase.co') ||
+    cleanPlaceholder(readEnv('SUPABASE_URL'), 'your-project.supabase.co');
+
+  const rawPosKey =
+    cleanPlaceholder(readEnv('VITE_SUPABASE_ANON_KEY'), 'your-anon-key') ||
+    cleanPlaceholder(readEnv('SUPABASE_ANON_KEY'), 'your-anon-key');
+
+  const posSupabaseUrl = validatePublicUrl(rawPosUrl);
+  const posSupabaseAnonKey = validatePublicAnonKey(rawPosKey);
+  const posConfigured = Boolean(posSupabaseUrl && posSupabaseAnonKey);
+
   const rawUrl =
     cleanPlaceholder(readEnv('VITE_COMMERCE_SUPABASE_URL'), 'your-project.supabase.co') ||
     cleanPlaceholder(readEnv('SUPABASE_COMMERCE_URL'), 'your-project.supabase.co') ||
-    cleanPlaceholder(readEnv('VITE_SUPABASE_URL'), 'your-project.supabase.co') ||
-    cleanPlaceholder(readEnv('SUPABASE_URL'), 'your-project.supabase.co');
+    rawPosUrl;
 
   const rawKey =
     cleanPlaceholder(readEnv('VITE_COMMERCE_SUPABASE_ANON_KEY'), 'your-anon-key') ||
     cleanPlaceholder(readEnv('SUPABASE_COMMERCE_ANON_KEY'), 'your-anon-key') ||
-    cleanPlaceholder(readEnv('VITE_SUPABASE_ANON_KEY'), 'your-anon-key') ||
-    cleanPlaceholder(readEnv('SUPABASE_ANON_KEY'), 'your-anon-key');
+    rawPosKey;
 
   const supabaseUrl = validatePublicUrl(rawUrl);
   const supabaseAnonKey = validatePublicAnonKey(rawKey);
@@ -87,6 +100,9 @@ export function resolvePublicSupabaseConfig(): {
     configured,
     supabaseUrl: configured ? supabaseUrl : '',
     supabaseAnonKey: configured ? supabaseAnonKey : '',
+    posConfigured,
+    posSupabaseUrl: posConfigured ? posSupabaseUrl : '',
+    posSupabaseAnonKey: posConfigured ? posSupabaseAnonKey : '',
   };
 }
 

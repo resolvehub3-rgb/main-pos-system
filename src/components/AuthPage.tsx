@@ -204,7 +204,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       // tenant/profile/membership row is ever inserted directly by the client.
       // With no client (pure-offline till / test harness) it falls back to the
       // device-local path, which never touches the mirror.
-      const result = db.getConfig().url
+      await db.ensureRuntimeConfig();
+      const result = db.getSupabaseClient() || db.getConfig().url
         ? await db.registerOnline({
             full_name: regFullName,
             email: regEmail,

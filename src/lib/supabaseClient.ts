@@ -169,6 +169,8 @@ class DatabaseService {
   private realtimeChannel: any = null;
   /** In-flight platform adoption, so concurrent triggers join instead of racing. */
   private platformAdopt: Promise<void> | null = null;
+  private runtimeConfigPromise: Promise<boolean> | null = null;
+  private runtimeConfigLoaded = false;
   private pinLookupFailedCount = 0;
   private pinLookupLockedUntil?: string;
   private tillSessionToken: string | null = null;
@@ -181,7 +183,10 @@ class DatabaseService {
 
   constructor() {
     this.loadState();
-    this.initSupabaseClient();
+    void this.initSupabaseClient();
+    if (!this.supabaseClient && typeof window !== 'undefined' && typeof fetch === 'function') {
+      void this.ensureRuntimeConfig();
+    }
     // Cross-tab realtime: every mutation already broadcasts to subscribers in
     // *this* tab (notify), but a second window of the app only learns about it
     // through the shared localStorage blob. The `storage` event fires in every
@@ -426,11 +431,91 @@ class DatabaseService {
   public async updateSupabaseConfig(url: string, anonKey: string): Promise<boolean> {
     this.config.url = url.trim();
     this.config.anonKey = anonKey.trim();
+    this.runtimeConfigLoaded = false;
     localStorage.setItem(
       STORAGE_KEY_CONFIG,
       JSON.stringify({ url: this.config.url, anonKey: this.config.anonKey })
     );
     return this.initSupabaseClient();
+  }
+
+  /**
+   * Ensure runtime public Supabase configuration from `/api/public-config` has
+   * been loaded when static `VITE_SUPABASE_*` env vars were not baked at build time.
+   * Safe no-op in Node/SSR unit tests (`typeof window === 'undefined'`).
+   */
+  public async ensureRuntimeConfig(timeoutMs = 4000): Promise<boolean> {
+    if (this.supabaseClient) return true;
+    if (typeof window === 'undefined' || typeof fetch !== 'function') {
+      return false;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return false;
+    }
+    if (this.runtimeConfigLoaded) {
+      return Boolean(this.supabaseClient);
+    }
+    if (this.runtimeConfigPromise) {
+      return this.runtimeConfigPromise;
+    }
+
+    this.runtimeConfigPromise = (async () => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer =
+        controller && timeoutMs > 0
+          ? setTimeout(() => {
+              controller.abort();
+            }, timeoutMs)
+          : null;
+
+      try {
+        const response = await fetch('/api/public-config', {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          cache: 'no-store',
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        if (!response.ok) return false;
+
+        const body = (await response.json().catch(() => null)) as {
+          configured?: unknown;
+          supabaseUrl?: unknown;
+          supabaseAnonKey?: unknown;
+          posConfigured?: unknown;
+          posSupabaseUrl?: unknown;
+          posSupabaseAnonKey?: unknown;
+        } | null;
+        if (!body || typeof body !== 'object') return false;
+
+        this.runtimeConfigLoaded = true;
+
+        const usePosSpecific = typeof body.posConfigured === 'boolean';
+        const isConfigured = usePosSpecific ? body.posConfigured === true : body.configured === true;
+        const rawUrl = usePosSpecific ? body.posSupabaseUrl : body.supabaseUrl;
+        const rawKey = usePosSpecific ? body.posSupabaseAnonKey : body.supabaseAnonKey;
+
+        if (
+          !isConfigured ||
+          typeof rawUrl !== 'string' ||
+          typeof rawKey !== 'string' ||
+          !rawUrl.trim() ||
+          !rawKey.trim()
+        ) {
+          return false;
+        }
+
+        this.config.url = rawUrl.trim();
+        this.config.anonKey = rawKey.trim();
+        return await this.initSupabaseClient();
+      } catch {
+        return false;
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+        this.runtimeConfigPromise = null;
+      }
+    })();
+
+    return this.runtimeConfigPromise;
   }
 
   public async initSupabaseClient(): Promise<boolean> {
@@ -440,6 +525,23 @@ class DatabaseService {
       this.config.url.includes('your-project.supabase.co') ||
       this.config.anonKey.includes('your-anon-key');
     if (isPlaceholder) {
+      if (this.realtimeChannel) {
+        try {
+          await this.realtimeChannel.unsubscribe();
+        } catch {
+          // Ignore cleanup errors
+        }
+        this.realtimeChannel = null;
+      }
+      if (this.supabaseClient) {
+        try {
+          (this.supabaseClient.auth as unknown as { stopAutoRefresh?: () => void }).stopAutoRefresh?.();
+          await this.supabaseClient.removeAllChannels();
+          (this.supabaseClient.realtime as unknown as { disconnect?: () => void }).disconnect?.();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
       this.config.isConnected = false;
       this.config.statusMessage = 'Awaiting Supabase URL & Anon Key';
       this.supabaseClient = null;
@@ -447,6 +549,15 @@ class DatabaseService {
     }
 
     try {
+      if (this.supabaseClient) {
+        try {
+          (this.supabaseClient.auth as unknown as { stopAutoRefresh?: () => void }).stopAutoRefresh?.();
+          await this.supabaseClient.removeAllChannels();
+          (this.supabaseClient.realtime as unknown as { disconnect?: () => void }).disconnect?.();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
       // Auth is enabled here for the FIRST time in this app's life. The client
       // persists its session in localStorage under the default `sb-<ref>-auth`
       // key so a previously authenticated till can restore its session after a
@@ -2396,6 +2507,8 @@ class DatabaseService {
     identifier: string,
     password?: string
   ): Promise<{ success: boolean; user?: UserAccount; message?: string }> {
+    await this.ensureRuntimeConfig();
+
     // ---- ONLINE PATH: Supabase Auth is authoritative ----
     if (this.supabaseClient) {
       const client = this.supabaseClient;
@@ -2630,6 +2743,8 @@ class DatabaseService {
     pinOrCashierId: string,
     maybePin?: string
   ): Promise<{ success: boolean; user?: UserAccount; message?: string }> {
+    await this.ensureRuntimeConfig(2000);
+
     if (maybePin === undefined) {
       return this.loginWithPinByCode(pinOrCashierId);
     }
@@ -3289,6 +3404,7 @@ class DatabaseService {
     shop_name: string;
     shop_address?: string;
   }): Promise<{ success: boolean; user?: UserAccount; message?: string; pendingConfirmation?: boolean }> {
+    await this.ensureRuntimeConfig();
     const client = this.supabaseClient;
     if (!client) {
       // No client configured — fall back to the device-local path.

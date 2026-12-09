@@ -64,3 +64,109 @@ test('logout clears the active user session', () => {
   db.logout();
   assert.strictEqual(db.getCurrentUser(), null);
 });
+
+test('login hydrates runtime Supabase config from /api/public-config and signs in super_admin', async () => {
+  const g = globalThis as unknown as {
+    window?: unknown;
+    fetch?: typeof fetch;
+    localStorage?: Storage;
+  };
+  const prevWindow = g.window;
+  const prevFetch = g.fetch;
+  const prevStorage = g.localStorage;
+  const storageMap = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => storageMap.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      storageMap.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      storageMap.delete(k);
+    },
+    clear: () => storageMap.clear(),
+    key: (i: number) => Array.from(storageMap.keys())[i] ?? null,
+    get length() {
+      return storageMap.size;
+    },
+  } as Storage;
+
+  const calls: string[] = [];
+  g.localStorage = mockStorage;
+  g.window = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    localStorage: mockStorage,
+  };
+  g.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    calls.push(url);
+    if (url.endsWith('/api/public-config')) {
+      return new Response(
+        JSON.stringify({
+          configured: true,
+          supabaseUrl: 'https://commerce-only.supabase.co',
+          supabaseAnonKey: 'sb_publishable_commerce_test_key',
+          posConfigured: true,
+          posSupabaseUrl: 'https://pos-runtime.supabase.co',
+          posSupabaseAnonKey: 'sb_publishable_pos_test_key',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    if (url.includes('/auth/v1/token')) {
+      return new Response(
+        JSON.stringify({
+          access_token: 'mock.access.token',
+          token_type: 'bearer',
+          expires_in: 3600,
+          refresh_token: 'mock-refresh-token',
+          user: {
+            id: '00000000-0000-4000-8000-000000000099',
+            email: 'admin-runtime-test@example.com',
+            aud: 'authenticated',
+            role: 'authenticated',
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    if (url.includes('/rest/v1/profiles')) {
+      return new Response(
+        JSON.stringify([
+          {
+            id: '00000000-0000-4000-8000-000000000099',
+            role: 'super_admin',
+            full_name: 'SamTill Super Admin',
+            email: 'admin-runtime-test@example.com',
+            phone: '+233200000000',
+            created_at: '2026-01-01T00:00:00.000Z',
+          },
+        ]),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify([]), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    await db.updateSupabaseConfig('', '');
+    const result = await db.login('admin-runtime-test@example.com', 'test-password-123');
+    assert.strictEqual(result.success, true, result.message);
+    assert.strictEqual(result.user?.role, 'super_admin');
+    assert.strictEqual(result.user?.email, 'admin-runtime-test@example.com');
+    assert.strictEqual(db.getConfig().url, 'https://pos-runtime.supabase.co');
+    assert.ok(calls.some((u) => u.endsWith('/api/public-config')));
+  } finally {
+    db.setCurrentUser(null);
+    await db.updateSupabaseConfig('', '');
+    if (prevWindow === undefined) delete g.window;
+    else g.window = prevWindow;
+    if (prevFetch === undefined) delete g.fetch;
+    else g.fetch = prevFetch;
+    if (prevStorage === undefined) delete g.localStorage;
+    else g.localStorage = prevStorage;
+  }
+});
