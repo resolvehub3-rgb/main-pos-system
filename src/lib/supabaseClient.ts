@@ -171,6 +171,8 @@ class DatabaseService {
   private platformAdopt: Promise<void> | null = null;
   private runtimeConfigPromise: Promise<boolean> | null = null;
   private runtimeConfigLoaded = false;
+  private runtimeConfigConfigured: boolean | null = null;
+  private lastRuntimeConfigError: string | null = null;
   private pinLookupFailedCount = 0;
   private pinLookupLockedUntil?: string;
   private tillSessionToken: string | null = null;
@@ -432,6 +434,8 @@ class DatabaseService {
     this.config.url = url.trim();
     this.config.anonKey = anonKey.trim();
     this.runtimeConfigLoaded = false;
+    this.runtimeConfigConfigured = null;
+    this.lastRuntimeConfigError = null;
     localStorage.setItem(
       STORAGE_KEY_CONFIG,
       JSON.stringify({ url: this.config.url, anonKey: this.config.anonKey })
@@ -444,19 +448,19 @@ class DatabaseService {
    * been loaded when static `VITE_SUPABASE_*` env vars were not baked at build time.
    * Safe no-op in Node/SSR unit tests (`typeof window === 'undefined'`).
    */
-  public async ensureRuntimeConfig(timeoutMs = 4000): Promise<boolean> {
+  public async ensureRuntimeConfig(timeoutMs = 4000, forceRetry = false): Promise<boolean> {
     if (this.supabaseClient) return true;
     if (typeof window === 'undefined' || typeof fetch !== 'function') {
       return false;
     }
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      return false;
-    }
-    if (this.runtimeConfigLoaded) {
+    if (!forceRetry && this.runtimeConfigLoaded) {
       return Boolean(this.supabaseClient);
     }
     if (this.runtimeConfigPromise) {
-      return this.runtimeConfigPromise;
+      const inFlightResult = await this.runtimeConfigPromise;
+      if (inFlightResult || !forceRetry || this.supabaseClient) {
+        return inFlightResult;
+      }
     }
 
     this.runtimeConfigPromise = (async () => {
@@ -469,13 +473,23 @@ class DatabaseService {
           : null;
 
       try {
-        const response = await fetch('/api/public-config', {
+        const endpoint =
+          window.location?.origin &&
+          window.location.origin !== 'null' &&
+          window.location.protocol !== 'file:'
+            ? `${window.location.origin}/api/public-config`
+            : '/api/public-config';
+
+        const response = await fetch(endpoint, {
           method: 'GET',
           headers: { accept: 'application/json' },
           cache: 'no-store',
           ...(controller ? { signal: controller.signal } : {}),
         });
-        if (!response.ok) return false;
+        if (!response.ok) {
+          this.lastRuntimeConfigError = `HTTP ${response.status}`;
+          return false;
+        }
 
         const body = (await response.json().catch(() => null)) as {
           configured?: unknown;
@@ -485,14 +499,18 @@ class DatabaseService {
           posSupabaseUrl?: unknown;
           posSupabaseAnonKey?: unknown;
         } | null;
-        if (!body || typeof body !== 'object') return false;
-
-        this.runtimeConfigLoaded = true;
+        if (!body || typeof body !== 'object') {
+          this.lastRuntimeConfigError = 'invalid configuration response';
+          return false;
+        }
 
         const usePosSpecific = typeof body.posConfigured === 'boolean';
         const isConfigured = usePosSpecific ? body.posConfigured === true : body.configured === true;
         const rawUrl = usePosSpecific ? body.posSupabaseUrl : body.supabaseUrl;
         const rawKey = usePosSpecific ? body.posSupabaseAnonKey : body.supabaseAnonKey;
+
+        this.runtimeConfigConfigured = isConfigured;
+        this.runtimeConfigLoaded = true;
 
         if (
           !isConfigured ||
@@ -501,13 +519,25 @@ class DatabaseService {
           !rawUrl.trim() ||
           !rawKey.trim()
         ) {
+          this.lastRuntimeConfigError = null;
           return false;
         }
 
         this.config.url = rawUrl.trim();
         this.config.anonKey = rawKey.trim();
-        return await this.initSupabaseClient();
-      } catch {
+        this.lastRuntimeConfigError = null;
+        const initialized = await this.initSupabaseClient();
+        if (!initialized) {
+          this.lastRuntimeConfigError = this.config.statusMessage || 'client initialization failed';
+        }
+        return initialized;
+      } catch (err) {
+        this.lastRuntimeConfigError =
+          err instanceof Error
+            ? err.name === 'AbortError'
+              ? 'request timed out'
+              : err.message || 'network error'
+            : 'network error';
         return false;
       } finally {
         if (timer !== null) clearTimeout(timer);
@@ -2507,7 +2537,7 @@ class DatabaseService {
     identifier: string,
     password?: string
   ): Promise<{ success: boolean; user?: UserAccount; message?: string }> {
-    await this.ensureRuntimeConfig();
+    await this.ensureRuntimeConfig(8000, true);
 
     // ---- ONLINE PATH: Supabase Auth is authoritative ----
     if (this.supabaseClient) {
@@ -2590,6 +2620,21 @@ class DatabaseService {
     const user: UserAccount | undefined = this.users.find(matches);
 
     if (!user) {
+      if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+        if (this.lastRuntimeConfigError) {
+          return {
+            success: false,
+            message: `Could not reach the online authentication service (${this.lastRuntimeConfigError}). Refresh the page or check your internet connection and try again.`,
+          };
+        }
+        if (this.runtimeConfigConfigured === false && this.users.length === 0 && /@/.test(identifier)) {
+          return {
+            success: false,
+            message:
+              'No local account found on this device and online Supabase authentication is not configured on the server yet.',
+          };
+        }
+      }
       return { success: false, message: 'Account not found. Please verify your email or register.' };
     }
 
@@ -3404,7 +3449,7 @@ class DatabaseService {
     shop_name: string;
     shop_address?: string;
   }): Promise<{ success: boolean; user?: UserAccount; message?: string; pendingConfirmation?: boolean }> {
-    await this.ensureRuntimeConfig();
+    await this.ensureRuntimeConfig(8000, true);
     const client = this.supabaseClient;
     if (!client) {
       // No client configured — fall back to the device-local path.

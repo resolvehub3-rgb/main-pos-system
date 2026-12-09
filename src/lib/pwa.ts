@@ -111,7 +111,16 @@ export function registerServiceWorker(): void {
   const cleanup = () => {
     navigator.serviceWorker
       .getRegistrations()
-      .then((registrations) => Promise.all(registrations.map((reg) => reg.unregister())))
+      .then((registrations) =>
+        Promise.all(
+          registrations.map((reg) =>
+            reg
+              .update()
+              .catch(() => undefined)
+              .finally(() => reg.unregister().catch(() => undefined)),
+          ),
+        ),
+      )
       .catch(() => undefined);
 
     if (typeof caches !== 'undefined') {
@@ -126,6 +135,7 @@ export function registerServiceWorker(): void {
     }
   };
 
+  cleanup();
   if (typeof window !== 'undefined') {
     window.addEventListener('load', cleanup, { once: true });
   }

@@ -89,7 +89,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   }, [loginMode, activeTab]);
 
   // Handle Owner / Admin Email & Password Login
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
@@ -99,15 +99,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
 
     setLoading(true);
-    setTimeout(async () => {
+    try {
       const result = await db.login(loginEmail, loginPassword);
-      setLoading(false);
       if (result.success && result.user) {
         onLoginSuccess(result.user);
       } else {
         setErrorMsg(result.message || 'Login failed. Please check your credentials.');
       }
-    }, 200);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to complete sign-in. Please check your connection and try again.'
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Handle Cashier 5-Digit PIN Login (auto-detects cashier by unique 5-digit PIN
@@ -165,7 +172,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   };
 
   // Handle Registration
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
@@ -198,13 +205,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     const ownerPhoneE164 = phoneCheck.e164;
 
     setLoading(true);
-    setTimeout(async () => {
+    try {
       // When a Supabase client is configured, registration goes through the
       // trusted server-side path (auth.signUp + SECURITY DEFINER RPC) so no
       // tenant/profile/membership row is ever inserted directly by the client.
       // With no client (pure-offline till / test harness) it falls back to the
       // device-local path, which never touches the mirror.
-      await db.ensureRuntimeConfig();
+      await db.ensureRuntimeConfig(8000, true);
       const result = db.getSupabaseClient() || db.getConfig().url
         ? await db.registerOnline({
             full_name: regFullName,
@@ -224,13 +231,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             shop_address: regShopAddress,
           });
 
-      setLoading(false);
       if (result.success && result.user) {
         onLoginSuccess(result.user);
       } else {
         setErrorMsg(result.message || 'Registration failed.');
       }
-    }, 300);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to complete registration. Please try again.'
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

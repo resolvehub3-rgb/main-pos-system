@@ -170,3 +170,72 @@ test('login hydrates runtime Supabase config from /api/public-config and signs i
     else g.localStorage = prevStorage;
   }
 });
+
+test('login retries runtime Supabase config after transient 503 and surfaces connection error in browser when unreachable', async () => {
+  const g = globalThis as unknown as {
+    window?: unknown;
+    document?: unknown;
+    fetch?: typeof fetch;
+    localStorage?: Storage;
+  };
+  const prevWindow = g.window;
+  const prevDocument = g.document;
+  const prevFetch = g.fetch;
+  const prevStorage = g.localStorage;
+  const storageMap = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => storageMap.get(k) ?? null,
+    setItem: (k: string, v: string) => storageMap.set(k, String(v)),
+    removeItem: (k: string) => storageMap.delete(k),
+    clear: () => storageMap.clear(),
+    key: (i: number) => Array.from(storageMap.keys())[i] ?? null,
+    get length() {
+      return storageMap.size;
+    },
+  } as Storage;
+
+  let configAttempts = 0;
+  g.localStorage = mockStorage;
+  g.window = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    localStorage: mockStorage,
+    location: { origin: 'https://pos.example.com', protocol: 'https:' },
+  };
+  g.document = {};
+  g.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.endsWith('/api/public-config')) {
+      configAttempts += 1;
+      return new Response(JSON.stringify({ error: 'temporary' }), { status: 503 });
+    }
+    return new Response(JSON.stringify([]), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    await db.updateSupabaseConfig('', '');
+    const firstTry = await db.ensureRuntimeConfig(2000, false);
+    assert.strictEqual(firstTry, false);
+    assert.strictEqual(configAttempts, 1);
+
+    const loginFail = await db.login('samtillpos@gmail.com', 'GoodGod1$');
+    assert.strictEqual(loginFail.success, false);
+    assert.strictEqual(configAttempts, 2);
+    assert.ok(
+      loginFail.message?.includes('Could not reach the online authentication service'),
+      `Unexpected message: ${loginFail.message}`
+    );
+  } finally {
+    db.setCurrentUser(null);
+    await db.updateSupabaseConfig('', '');
+    if (prevWindow === undefined) delete g.window;
+    else g.window = prevWindow;
+    if (prevDocument === undefined) delete g.document;
+    else g.document = prevDocument;
+    if (prevFetch === undefined) delete g.fetch;
+    else g.fetch = prevFetch;
+    if (prevStorage === undefined) delete g.localStorage;
+    else g.localStorage = prevStorage;
+  }
+});
+
