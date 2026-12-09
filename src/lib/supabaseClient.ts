@@ -106,8 +106,8 @@ import {
 // `import.meta.env.VITE_X` would throw at module load. Optional chaining is
 // still a STATIC member access, so Vite replaces only this var at build time —
 // it does not re-inline the whole env object.
-const ENV_SUPABASE_URL: string = import.meta.env?.VITE_SUPABASE_URL ?? '';
-const ENV_SUPABASE_ANON_KEY: string = import.meta.env?.VITE_SUPABASE_ANON_KEY ?? '';
+const ENV_SUPABASE_URL: string = (import.meta.env?.VITE_SUPABASE_URL ?? '').trim();
+const ENV_SUPABASE_ANON_KEY: string = (import.meta.env?.VITE_SUPABASE_ANON_KEY ?? '').trim();
 
 // NOTE: There is intentionally NO VITE_SUPER_ADMIN_EMAIL / VITE_SUPER_ADMIN_
 // PASSWORD here. VITE_ variables are compile-time inlined into the public web
@@ -167,6 +167,7 @@ class DatabaseService {
   private listeners: Array<() => void> = [];
   private supabaseClient: SupabaseClient | null = null;
   private realtimeChannel: any = null;
+  private authSubscription: { unsubscribe: () => void } | null = null;
   /** In-flight platform adoption, so concurrent triggers join instead of racing. */
   private platformAdopt: Promise<void> | null = null;
   private runtimeConfigPromise: Promise<boolean> | null = null;
@@ -223,10 +224,15 @@ class DatabaseService {
         }
       }
 
-      // Restore custom Supabase credentials if configured
+      // Restore custom Supabase credentials only if non-empty
       const storedConfig = localStorage.getItem(STORAGE_KEY_CONFIG);
       if (storedConfig) {
-        this.config = { ...this.config, ...JSON.parse(storedConfig) };
+        const parsedCfg = JSON.parse(storedConfig) as Partial<SupabaseConfig>;
+        const cleanUrl = typeof parsedCfg?.url === 'string' ? parsedCfg.url.trim() : '';
+        const cleanKey = typeof parsedCfg?.anonKey === 'string' ? parsedCfg.anonKey.trim() : '';
+        if (cleanUrl && cleanKey) {
+          this.config = { ...this.config, ...parsedCfg, url: cleanUrl, anonKey: cleanKey };
+        }
       }
 
       // Load persistent records (starts completely empty if new)
@@ -448,17 +454,21 @@ class DatabaseService {
    * been loaded when static `VITE_SUPABASE_*` env vars were not baked at build time.
    * Safe no-op in Node/SSR unit tests (`typeof window === 'undefined'`).
    */
-  public async ensureRuntimeConfig(timeoutMs = 4000, forceRetry = false): Promise<boolean> {
-    if (this.supabaseClient) return true;
+  public async ensureRuntimeConfig(
+    timeoutMs = 4000,
+    forceRetry = false,
+    overrideExisting = false
+  ): Promise<boolean> {
+    if (this.supabaseClient && !overrideExisting) return true;
     if (typeof window === 'undefined' || typeof fetch !== 'function') {
       return false;
     }
-    if (!forceRetry && this.runtimeConfigLoaded) {
+    if (!forceRetry && !overrideExisting && this.runtimeConfigLoaded) {
       return Boolean(this.supabaseClient);
     }
     if (this.runtimeConfigPromise) {
       const inFlightResult = await this.runtimeConfigPromise;
-      if (inFlightResult || !forceRetry || this.supabaseClient) {
+      if (inFlightResult || (!forceRetry && !overrideExisting) || (this.supabaseClient && !overrideExisting)) {
         return inFlightResult;
       }
     }
@@ -523,8 +533,26 @@ class DatabaseService {
           return false;
         }
 
-        this.config.url = rawUrl.trim();
-        this.config.anonKey = rawKey.trim();
+        const nextUrl = rawUrl.trim();
+        const nextKey = rawKey.trim();
+        if (
+          overrideExisting &&
+          this.supabaseClient &&
+          this.config.url === nextUrl &&
+          this.config.anonKey === nextKey
+        ) {
+          return false;
+        }
+
+        this.config.url = nextUrl;
+        this.config.anonKey = nextKey;
+        if (overrideExisting && typeof localStorage !== 'undefined') {
+          try {
+            localStorage.removeItem(STORAGE_KEY_CONFIG);
+          } catch {
+            // Ignore storage cleanup errors
+          }
+        }
         this.lastRuntimeConfigError = null;
         const initialized = await this.initSupabaseClient();
         if (!initialized) {
@@ -563,6 +591,14 @@ class DatabaseService {
         }
         this.realtimeChannel = null;
       }
+      if (this.authSubscription) {
+        try {
+          this.authSubscription.unsubscribe();
+        } catch {
+          // Ignore cleanup errors
+        }
+        this.authSubscription = null;
+      }
       if (this.supabaseClient) {
         try {
           (this.supabaseClient.auth as unknown as { stopAutoRefresh?: () => void }).stopAutoRefresh?.();
@@ -579,6 +615,14 @@ class DatabaseService {
     }
 
     try {
+      if (this.authSubscription) {
+        try {
+          this.authSubscription.unsubscribe();
+        } catch {
+          // Ignore cleanup errors
+        }
+        this.authSubscription = null;
+      }
       if (this.supabaseClient) {
         try {
           (this.supabaseClient.auth as unknown as { stopAutoRefresh?: () => void }).stopAutoRefresh?.();
@@ -588,6 +632,11 @@ class DatabaseService {
           // Ignore cleanup errors
         }
       }
+      const isRealBrowser =
+        typeof window !== 'undefined' &&
+        typeof document !== 'undefined' &&
+        typeof document.createElement === 'function';
+
       // Auth is enabled here for the FIRST time in this app's life. The client
       // persists its session in localStorage under the default `sb-<ref>-auth`
       // key so a previously authenticated till can restore its session after a
@@ -596,8 +645,8 @@ class DatabaseService {
       // session is reused and the sync queue simply waits.
       this.supabaseClient = createClient(this.config.url, this.config.anonKey, {
         auth: {
-          persistSession: true,
-          autoRefreshToken: true,
+          persistSession: isRealBrowser,
+          autoRefreshToken: isRealBrowser,
           storageKey: 'sb-pos-auth',
           detectSessionInUrl: false,
         },
@@ -617,62 +666,67 @@ class DatabaseService {
       //   • PASSWORD_RECOVERY            → surfaced via statusMessage so the UI
       //     can route the owner to choose a new password.
       try {
-        this.supabaseClient.auth.onAuthStateChange((event, session) => {
+        const authSub = this.supabaseClient.auth.onAuthStateChange((event, session) => {
           this.handleAuthStateChange(event, session);
         });
+        this.authSubscription = authSub?.data?.subscription ?? null;
       } catch (authErr) {
         console.warn('Supabase Auth subscription note:', authErr);
       }
 
-      // Setup Realtime Subscription Channel on public tables
-      try {
-        if (this.realtimeChannel) {
-          this.realtimeChannel.unsubscribe();
+      // Setup Realtime Subscription Channel on public tables in real browser environments
+      if (isRealBrowser) {
+        try {
+          if (this.realtimeChannel) {
+            this.realtimeChannel.unsubscribe();
+          }
+          this.realtimeChannel = this.supabaseClient
+            .channel('samtech-realtime-pos')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, (payload) => {
+              this.handleRealtimeProduct(payload);
+            })
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'sales' }, (payload) => {
+              this.handleRealtimeSale(payload);
+            })
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'tenants' }, (payload) => {
+              this.handleRealtimeTenant(payload);
+            })
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'inventory_movements' },
+              (payload) => {
+                this.handleRealtimeMovement(payload);
+              }
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'product_categories' },
+              (payload) => {
+                this.handleRealtimeCategory(payload);
+              }
+            )
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'users' }, (payload) => {
+              this.handleRealtimeUser(payload);
+            })
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'cash_register_shifts' },
+              (payload) => {
+                this.handleRealtimeShift(payload);
+              }
+            )
+            .subscribe();
+        } catch (rtErr) {
+          console.warn('Supabase Realtime subscription note:', rtErr);
         }
-        this.realtimeChannel = this.supabaseClient
-          .channel('samtech-realtime-pos')
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, (payload) => {
-            this.handleRealtimeProduct(payload);
-          })
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'sales' }, (payload) => {
-            this.handleRealtimeSale(payload);
-          })
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'tenants' }, (payload) => {
-            this.handleRealtimeTenant(payload);
-          })
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'inventory_movements' },
-            (payload) => {
-              this.handleRealtimeMovement(payload);
-            }
-          )
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'product_categories' },
-            (payload) => {
-              this.handleRealtimeCategory(payload);
-            }
-          )
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'users' }, (payload) => {
-            this.handleRealtimeUser(payload);
-          })
-          .on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'cash_register_shifts' },
-            (payload) => {
-              this.handleRealtimeShift(payload);
-            }
-          )
-          .subscribe();
-      } catch (rtErr) {
-        console.warn('Supabase Realtime subscription note:', rtErr);
       }
 
       this.config.isConnected = true;
       this.config.statusMessage = 'Connected to Supabase Realtime Backend';
       this.notify();
-      this.backfillExistingData();
+      if (isRealBrowser) {
+        this.backfillExistingData();
+      }
       return true;
     } catch (err: unknown) {
       this.config.isConnected = false;
@@ -2556,15 +2610,35 @@ class DatabaseService {
         };
       }
 
-      const signedIn = await signInWithSupabase(client, email, password ?? '');
+      let signedIn = await signInWithSupabase(client, email, password ?? '');
+      if (!signedIn.ok && signedIn.isNetworkError) {
+        const previousUrl = this.config.url;
+        const switched = await this.ensureRuntimeConfig(8000, true, true);
+        if (switched && this.supabaseClient && this.config.url !== previousUrl) {
+          signedIn = await signInWithSupabase(this.supabaseClient, email, password ?? '');
+        }
+      }
       if (!signedIn.ok) {
+        if (signedIn.isNetworkError) {
+          let hostHint = '';
+          try {
+            if (this.config.url) hostHint = ` (${new URL(this.config.url).host})`;
+          } catch {
+            // Ignore malformed URL
+          }
+          return {
+            success: false,
+            message: `Could not reach the sign-in service${hostHint}. Check your internet connection, DNS/VPN, or verify VITE_SUPABASE_URL and try again.`,
+          };
+        }
         return { success: false, message: signedIn.message };
       }
+      const activeClient = this.supabaseClient ?? client;
 
       // Resolve the application user from auth.uid(): authoritative role from
       // profiles, active-tenant proof from memberships, app fields + is_active
       // from the roster. A missing/inactive/unprovisioned identity is refused.
-      let resolved = await resolveAuthUser(client, signedIn.user);
+      let resolved = await resolveAuthUser(activeClient, signedIn.user);
       if (!resolved.ok && (resolved.code === 'no_membership' || resolved.code === 'no_profile')) {
         // Post-email-confirmation completion. A shop owner who signed up (which
         // stored their shop details in the Auth metadata) but could not run the
@@ -2578,14 +2652,14 @@ class DatabaseService {
         if (shopName) {
           const rawMetaPhone = typeof meta?.phone === 'string' ? meta.phone.trim() : '';
           const phoneCheck = rawMetaPhone ? normalizeGhanaPhone(rawMetaPhone) : null;
-          const provisioned = await ensureOwnerShop(client, {
+          const provisioned = await ensureOwnerShop(activeClient, {
             shopName,
             shopAddress: typeof meta?.shop_address === 'string' ? meta.shop_address : undefined,
             fullName: typeof meta?.full_name === 'string' ? meta.full_name : signedIn.user.email ?? '',
             phone: phoneCheck?.ok ? phoneCheck.e164 : rawMetaPhone,
           });
           if (provisioned.ok) {
-            resolved = await resolveAuthUser(client, signedIn.user);
+            resolved = await resolveAuthUser(activeClient, signedIn.user);
           }
         }
       }

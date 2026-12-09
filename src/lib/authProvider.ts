@@ -121,15 +121,45 @@ export async function signInWithSupabase(
   password: string
 ): Promise<
   | { ok: true; user: { id: string; email?: string; user_metadata?: Record<string, unknown> } }
-  | { ok: false; message: string }
+  | { ok: false; message: string; isNetworkError?: boolean }
 > {
-  const { data, error } = await client.auth.signInWithPassword({ email, password });
-  if (error) return { ok: false, message: classifySignInError(error.message) };
-  const user = data?.user;
-  if (!user) {
-    return { ok: false, message: 'Sign-in succeeded but no user was returned. Please try again.' };
+  try {
+    const { data, error } = await client.auth.signInWithPassword({ email, password });
+    if (error) {
+      const msg = error.message || (error as { name?: string }).name || '';
+      const m = msg.toLowerCase();
+      const isNetworkError =
+        m.includes('fetch') ||
+        m.includes('network') ||
+        m.includes('failed to fetch') ||
+        m.includes('timeout') ||
+        (error as { name?: string }).name === 'AuthRetryableFetchError';
+      return {
+        ok: false,
+        message: isNetworkError
+          ? 'Could not reach the sign-in service. Check your connection and try again.'
+          : classifySignInError(msg),
+        isNetworkError,
+      };
+    }
+    const user = data?.user;
+    if (!user) {
+      return { ok: false, message: 'Sign-in succeeded but no user was returned. Please try again.' };
+    }
+    return { ok: true, user: { id: user.id, email: user.email, user_metadata: user.user_metadata } };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const m = msg.toLowerCase();
+    const isNetworkError =
+      !msg || m.includes('fetch') || m.includes('network') || m.includes('timeout') || m.includes('abort');
+    return {
+      ok: false,
+      message: isNetworkError
+        ? 'Could not reach the sign-in service. Check your connection and try again.'
+        : classifySignInError(msg),
+      isNetworkError,
+    };
   }
-  return { ok: true, user: { id: user.id, email: user.email, user_metadata: user.user_metadata } };
 }
 
 /* -------------------------------------------------------------------------- */
