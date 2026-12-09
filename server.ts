@@ -53,7 +53,7 @@ import {apiError} from './landing/api/_lib/http.ts';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
-const HOST = '0.0.0.0';
+const HOST = 'localhost';
 
 function toWebRequest(req: ExpressRequest): Request {
   const forwardedProto = req.headers['x-forwarded-proto'];
