@@ -54,7 +54,7 @@ interface SuperAdminDashboardProps {
   onAddShop?: () => void;
 }
 
-const COLORS = ['#F28C28', '#102A4C', '#10B981', '#6366F1', '#8B5CF6'];
+const COLORS = ['#F28C28', '#102A4C', '#059669', '#2563EB', '#D97706'];
 
 type OverviewPanelKey = 'topProducts' | 'recentActivity' | 'systemHealth';
 
@@ -334,7 +334,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   };
 
   return (
-    <div className="flex flex-col md:flex-row min-h-[calc(100vh-4rem)] bg-[#F5F7FA]">
+    <div className="flex flex-col md:flex-row min-h-[calc(100vh-4rem)] bg-[#F3F6FB]">
       {/* Mobile Horizontal Navigation Header */}
       <div className="md:hidden sticky top-16 z-20 bg-[#102A4C] text-white p-2 flex items-center overflow-x-auto gap-1.5 border-b border-slate-700 w-full flex-shrink-0">
         {[
@@ -488,51 +488,55 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           <>
             {/* 4 Overview KPI Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-semibold text-slate-500">Total Revenue</p>
-                  <h3 className="text-2xl font-black text-slate-900 mt-1 tracking-tight">
+              {/* Primary Executive Revenue Card — Deep Midnight Navy with Warm Amber Highlight */}
+              <div className="relative overflow-hidden bg-gradient-to-br from-[#0E223D] via-[#132D50] to-[#1A3D6B] text-white p-5 rounded-2xl border border-[#234B80] shadow-md shadow-[#0E223D]/15 flex items-center justify-between transition-all duration-200 hover:shadow-lg">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-10 -right-10 w-32 h-32 rounded-full bg-[#F28C28]/15 blur-2xl"
+                />
+                <div className="relative">
+                  <p className="text-xs font-semibold text-slate-300">Total Revenue</p>
+                  <h3 className="text-2xl font-black text-white mt-1 tracking-tight tabular-nums">
                     {formatGHS(totalPlatformRevenue)}
                   </h3>
-                  <p className="text-[11px] font-semibold flex items-center gap-1 mt-1">
+                  <p className="text-[11px] font-semibold flex items-center gap-1 mt-1.5 tabular-nums">
                     {revenueChangePercent === null ? (
-                      <>
-                        <span className="text-slate-400 font-normal">no prior 7-day data to compare</span>
-                      </>
+                      <span className="text-slate-300/80 font-normal">no prior 7-day data to compare</span>
                     ) : (
                       <>
                         <TrendingUp
                           className={`w-3.5 h-3.5 ${
-                            revenueChangePercent >= 0 ? 'text-emerald-500' : 'text-rose-500 rotate-180'
+                            revenueChangePercent >= 0 ? 'text-emerald-300' : 'text-rose-300 rotate-180'
                           }`}
                         />
-                        <span className={revenueChangePercent >= 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                        <span className={revenueChangePercent >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
                           {revenueChangePercent >= 0 ? '↑' : '↓'} {Math.abs(revenueChangePercent).toFixed(1)}%
                         </span>
-                        <span className="text-slate-400 font-normal">vs. last 7 days</span>
+                        <span className="text-slate-300/80 font-normal">vs. last 7 days</span>
                       </>
                     )}
                   </p>
                 </div>
-                <div className="w-12 h-12 rounded-2xl bg-orange-500/10 text-[#F28C28] flex items-center justify-center flex-shrink-0">
+                <div className="relative w-12 h-12 rounded-2xl bg-[#F28C28]/20 border border-[#F28C28]/35 text-[#FDBA74] flex items-center justify-center flex-shrink-0">
                   <DollarSign className="w-6 h-6 stroke-[2.2]" />
                 </div>
               </div>
 
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+              {/* Total Shops Card — Warm Champagne & Amber */}
+              <div className="bg-gradient-to-br from-white via-[#FFFDF9] to-[#FEF3E2] p-5 rounded-2xl border border-amber-200/80 shadow-sm flex items-center justify-between transition-all duration-200 hover:shadow-md hover:border-amber-300">
                 <div>
-                  <p className="text-xs font-semibold text-slate-500">Total Shops</p>
-                  <h3 className="text-2xl font-black text-slate-900 mt-1 tracking-tight">
+                  <p className="text-xs font-semibold text-slate-600">Total Shops</p>
+                  <h3 className="text-2xl font-black text-slate-900 mt-1 tracking-tight tabular-nums">
                     {totalShopsCount}
                   </h3>
-                  <p className="text-[11px] font-semibold flex items-center gap-1 mt-1">
+                  <p className="text-[11px] font-semibold flex items-center gap-1 mt-1.5 tabular-nums">
                     {totalShopsCount === 0 ? (
-                      <span className="text-slate-400 font-normal">No shops registered yet</span>
+                      <span className="text-slate-500 font-normal">No shops registered yet</span>
                     ) : (
                       <>
-                        <Store className="w-3.5 h-3.5 text-emerald-500" />
-                        <span className="text-emerald-600">{activeShopsCount} active</span>
-                        <span className="text-slate-400 font-normal">
+                        <Store className="w-3.5 h-3.5 text-amber-600" />
+                        <span className="text-amber-700">{activeShopsCount} active</span>
+                        <span className="text-slate-500 font-normal">
                           {activeShopsCount < totalShopsCount
                             ? `· ${totalShopsCount - activeShopsCount} inactive`
                             : '· all operational'}
@@ -541,25 +545,26 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     )}
                   </p>
                 </div>
-                <div className="w-12 h-12 rounded-2xl bg-orange-500/10 text-[#F28C28] flex items-center justify-center flex-shrink-0">
+                <div className="w-12 h-12 rounded-2xl bg-[#F28C28]/15 border border-[#F28C28]/25 text-[#D97706] flex items-center justify-center flex-shrink-0">
                   <Store className="w-6 h-6 stroke-[2.2]" />
                 </div>
               </div>
 
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+              {/* Total Users Card — Cool Pearl Sapphire */}
+              <div className="bg-gradient-to-br from-white via-[#FAFCFF] to-[#EAF2FF] p-5 rounded-2xl border border-blue-200/80 shadow-sm flex items-center justify-between transition-all duration-200 hover:shadow-md hover:border-blue-300">
                 <div>
-                  <p className="text-xs font-semibold text-slate-500">Total Users</p>
-                  <h3 className="text-2xl font-black text-slate-900 mt-1 tracking-tight">
+                  <p className="text-xs font-semibold text-slate-600">Total Users</p>
+                  <h3 className="text-2xl font-black text-slate-900 mt-1 tracking-tight tabular-nums">
                     {users.length}
                   </h3>
-                  <p className="text-[11px] font-semibold flex items-center gap-1 mt-1">
+                  <p className="text-[11px] font-semibold flex items-center gap-1 mt-1.5 tabular-nums">
                     {users.length === 0 ? (
-                      <span className="text-slate-400 font-normal">No staff accounts yet</span>
+                      <span className="text-slate-500 font-normal">No staff accounts yet</span>
                     ) : (
                       <>
-                        <Users className="w-3.5 h-3.5 text-emerald-500" />
-                        <span className="text-emerald-600">{activeUsersCount} active</span>
-                        <span className="text-slate-400 font-normal">
+                        <Users className="w-3.5 h-3.5 text-blue-600" />
+                        <span className="text-blue-700">{activeUsersCount} active</span>
+                        <span className="text-slate-500 font-normal">
                           {activeUsersCount < users.length
                             ? `· ${users.length - activeUsersCount} deactivated`
                             : '· across all shops'}
@@ -568,38 +573,39 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     )}
                   </p>
                 </div>
-                <div className="w-12 h-12 rounded-2xl bg-orange-500/10 text-[#F28C28] flex items-center justify-center flex-shrink-0">
+                <div className="w-12 h-12 rounded-2xl bg-[#102A4C]/10 border border-[#102A4C]/15 text-[#1D4ED8] flex items-center justify-center flex-shrink-0">
                   <Users className="w-6 h-6 stroke-[2.2]" />
                 </div>
               </div>
 
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+              {/* Active Subscriptions Card — Crisp Jade & Emerald */}
+              <div className="bg-gradient-to-br from-white via-[#F9FEFB] to-[#E6FBF1] p-5 rounded-2xl border border-emerald-200/80 shadow-sm flex items-center justify-between transition-all duration-200 hover:shadow-md hover:border-emerald-300">
                 <div>
-                  <p className="text-xs font-semibold text-slate-500">Active Subscriptions</p>
-                  <h3 className="text-2xl font-black text-slate-900 mt-1 tracking-tight">
+                  <p className="text-xs font-semibold text-slate-600">Active Subscriptions</p>
+                  <h3 className="text-2xl font-black text-slate-900 mt-1 tracking-tight tabular-nums">
                     {activeSubscriptionsCount}
                   </h3>
-                  <p className="text-[11px] font-semibold flex items-center gap-1 mt-1">
+                  <p className="text-[11px] font-semibold flex items-center gap-1 mt-1.5 tabular-nums">
                     {activeSubscriptionsCount === 0 ? (
-                      <span className="text-slate-400 font-normal">
+                      <span className="text-slate-500 font-normal">
                         {trialSubscriptionsCount > 0
                           ? `${trialSubscriptionsCount} on free trial`
                           : 'No active subscriptions'}
                       </span>
                     ) : (
                       <>
-                        <CreditCard className="w-3.5 h-3.5 text-emerald-500" />
-                        <span className="text-emerald-600">{activeSubscriptionsCount} paying</span>
-                        <span className="text-slate-400 font-normal">
+                        <CreditCard className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="text-emerald-700">{activeSubscriptionsCount} paying</span>
+                        <span className="text-slate-500 font-normal">
                           {trialSubscriptionsCount > 0
                             ? `· ${trialSubscriptionsCount} on trial`
-                            : '· Monthly & Yearly plans'}
+                            : '· 6-month plans'}
                         </span>
                       </>
                     )}
                   </p>
                 </div>
-                <div className="w-12 h-12 rounded-2xl bg-orange-500/10 text-[#F28C28] flex items-center justify-center flex-shrink-0">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-600/12 border border-emerald-600/20 text-emerald-700 flex items-center justify-center flex-shrink-0">
                   <CreditCard className="w-6 h-6 stroke-[2.2]" />
                 </div>
               </div>
@@ -607,17 +613,17 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
             {/* Charts Section */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
-              <div className="lg:col-span-2 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <div className="lg:col-span-2 bg-gradient-to-b from-white to-[#F9FBFF] p-5 rounded-2xl border border-slate-200/90 shadow-sm">
                 <div className="flex items-center justify-between mb-4">
                   <div>
                     <div className="flex items-center gap-2">
                       <h3 className="font-bold text-slate-900 text-sm">Revenue Overview (Real-time)</h3>
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                         Live
                       </span>
                     </div>
-                    <p className="text-xs text-slate-400 mt-0.5">
+                    <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
                       {trendTotal > 0
                         ? `Busiest ${revenueRange === 'today' ? 'slot' : 'period'} ${trendPeak.time} (${formatGHS(trendPeak.revenue)}) · total ${formatGHS(trendTotal)}`
                         : 'No sales yet in this range — revenue appears here the moment a till completes a sale.'}
@@ -627,7 +633,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     aria-label="Overview Range"
                     value={revenueRange}
                     onChange={(e) => setRevenueRange(e.target.value as 'today' | 'last7' | 'month')}
-                    className="text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 focus:outline-none"
+                    className="text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 shadow-xs focus:outline-none focus:ring-2 focus:ring-[#F28C28]"
                   >
                     <option value="today">Today</option>
                     <option value="last7">Last 7 days</option>
@@ -650,7 +656,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           <stop offset="95%" stopColor="#F28C28" stopOpacity={0.0} />
                         </linearGradient>
                       </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
                       <XAxis dataKey="time" stroke="#94A3B8" fontSize={11} tickLine={false} />
                       <YAxis
                         stroke="#94A3B8"
@@ -683,10 +689,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               </div>
 
               {/* Sales by Shop Donut */}
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+              <div className="bg-gradient-to-b from-white to-[#FFFBF6] p-5 rounded-2xl border border-amber-200/70 shadow-sm flex flex-col justify-between">
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="font-bold text-slate-900 text-sm">Sales by Shop</h3>
-                  <select aria-label="Select Shop Range" className="text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 focus:outline-none">
+                  <select aria-label="Select Shop Range" className="text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg px-2 py-1 shadow-xs focus:outline-none">
                     <option>Last 7 days</option>
                     <option>Today</option>
                   </select>
@@ -740,14 +746,14 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
             {/* Lower Grid: Top Products, Recent Activity & System Health */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <div className="bg-gradient-to-br from-white via-[#FFFDF9] to-[#FEF5E8] p-5 rounded-2xl border border-amber-200/75 shadow-sm">
                 <PanelHeader
                   title="Top Products"
                   panelId="sa-panel-top-products"
                   open={openPanels.topProducts}
                   onToggle={() => togglePanel('topProducts')}
                 >
-                  <select aria-label="Select Products Date Range" className="text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 focus:outline-none">
+                  <select aria-label="Select Products Date Range" className="text-xs font-semibold text-slate-700 bg-white border border-amber-200/80 rounded-lg px-2 py-1 focus:outline-none">
                     <option>Last 7 days</option>
                     <option>Today</option>
                   </select>
@@ -765,7 +771,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       {topProductsList.map((item, idx) => (
                         <div key={item.product.id} className="flex items-center justify-between gap-3">
                           <div className="flex items-center gap-3">
-                            <span className="w-5 h-5 rounded-full bg-orange-100 text-[#F28C28] font-bold text-xs flex items-center justify-center flex-shrink-0">
+                            <span className="w-5 h-5 rounded-full bg-orange-100 text-[#D97706] font-bold text-xs flex items-center justify-center flex-shrink-0 tabular-nums">
                               {idx + 1}
                             </span>
                             {item.product.image_url ? (
@@ -775,16 +781,16 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                                 className="w-9 h-9 rounded-lg object-cover border border-slate-100"
                               />
                             ) : (
-                              <div className="w-9 h-9 rounded-lg border border-slate-100 bg-slate-50 flex items-center justify-center">
-                                <Package className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                              <div className="w-9 h-9 rounded-lg border border-amber-200/60 bg-white flex items-center justify-center">
+                                <Package className="w-4 h-4 text-amber-500" aria-hidden="true" />
                               </div>
                             )}
                             <div>
                               <h4 className="text-xs font-bold text-slate-900 line-clamp-1">{item.product.name}</h4>
-                              <p className="text-[11px] text-slate-400">Retail item</p>
+                              <p className="text-[11px] text-slate-500">Retail item</p>
                             </div>
                           </div>
-                          <span className="text-xs font-extrabold text-slate-800">
+                          <span className="text-xs font-extrabold text-slate-900 tabular-nums">
                             {formatGHS(item.amount)}
                           </span>
                         </div>
@@ -800,7 +806,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               </div>
 
               {/* Recent Activity Table */}
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+              <div className="bg-gradient-to-br from-white via-[#FAFCFF] to-[#EEF4FF] p-5 rounded-2xl border border-blue-200/75 shadow-sm flex flex-col justify-between">
                 <div>
                   <PanelHeader
                     title="Recent Activity"
@@ -826,7 +832,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
                       <thead>
-                        <tr className="border-b border-slate-100 text-slate-400 font-semibold">
+                        <tr className="border-b border-blue-100 text-slate-500 font-semibold">
                           <th className="pb-2">Time</th>
                           <th className="pb-2">Shop</th>
                           <th className="pb-2">User</th>
@@ -834,26 +840,23 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                           <th className="pb-2 text-right">Amount</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-blue-100/70">
                         {sales.slice(0, 5).map((sale) => (
-                          <tr key={sale.id} className="hover:bg-slate-50/60">
-                            <td className="py-2.5 text-slate-500 font-medium">
+                          <tr key={sale.id} className="hover:bg-white/60">
+                            <td className="py-2.5 text-slate-500 font-medium tabular-nums">
                               {new Date(sale.created_at).toLocaleTimeString([], {
                                 hour: '2-digit',
                                 minute: '2-digit',
                               })}
                             </td>
                             <td className="py-2.5 font-bold text-slate-800">{sale.shop_name}</td>
-                            <td className="py-2.5 text-slate-600 flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
-                              <span>{sale.cashier_name}</span>
-                            </td>
+                            <td className="py-2.5 text-slate-600">{sale.cashier_name}</td>
                             <td className="py-2.5">
-                              <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold text-[10px]">
+                              <span className="text-emerald-700 font-semibold text-[11px]">
                                 Sale completed
                               </span>
                             </td>
-                            <td className="py-2.5 text-right font-extrabold text-slate-900">
+                            <td className="py-2.5 text-right font-extrabold text-slate-900 tabular-nums">
                               {formatGHS(sale.total_amount)}
                             </td>
                           </tr>
@@ -867,7 +870,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               </div>
 
               {/* System Health */}
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <div className="bg-gradient-to-br from-white via-[#F9FEFB] to-[#E8FBF1] p-5 rounded-2xl border border-emerald-200/80 shadow-sm">
                 <PanelHeader
                   title="System Health"
                   panelId="sa-panel-system-health"
@@ -960,37 +963,35 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
               {tenants.map((t) => (
                 <div
                   key={t.id}
-                  className="p-5 rounded-2xl border border-slate-200 hover:border-orange-500/50 hover:shadow-md transition bg-white flex flex-col justify-between"
+                  className={`p-5 rounded-2xl border shadow-sm hover:shadow-md transition-all duration-200 flex flex-col justify-between ${
+                    t.is_active
+                      ? 'bg-gradient-to-br from-white via-[#FAFCFF] to-[#EEF4FB] border-slate-200/90 hover:border-[#F28C28]/60'
+                      : 'bg-gradient-to-br from-white via-rose-50/30 to-rose-50/70 border-rose-200/80 hover:border-rose-300'
+                  }`}
                 >
                   <div>
-                    <div className="flex items-center justify-between mb-3">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                          t.is_active
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-rose-100 text-rose-700'
-                        }`}
-                      >
+                    <div className="flex items-center justify-between text-[11px] font-bold mb-3">
+                      <span className={t.is_active ? 'text-emerald-700' : 'text-rose-700'}>
                         {t.is_active ? 'Active Tenant' : 'Suspended'}
                       </span>
-                      <span className="text-xs font-bold text-slate-400">Currency: {t.currency}</span>
+                      <span className="text-slate-500">Currency · {t.currency}</span>
                     </div>
 
                     <h4 className="font-extrabold text-base text-slate-900">{t.name}</h4>
-                    <p className="text-xs text-slate-500 mt-1 flex items-center gap-1.5">
-                      <Store className="w-3.5 h-3.5 text-slate-400" />
+                    <p className="text-xs text-slate-600 mt-1.5 flex items-center gap-1.5">
+                      <Store className="w-3.5 h-3.5 text-[#102A4C]/60 flex-shrink-0" />
                       <span>{t.address}</span>
                     </p>
-                    <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5">
-                      <Phone className="w-3.5 h-3.5 text-slate-400" />
+                    <p className="text-xs text-slate-600 mt-1 flex items-center gap-1.5 tabular-nums">
+                      <Phone className="w-3.5 h-3.5 text-[#102A4C]/60 flex-shrink-0" />
                       <span>{t.phone}</span>
                     </p>
                   </div>
 
-                  <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
+                  <div className="mt-5 pt-4 border-t border-slate-200/70 flex items-center justify-between">
                     <div>
-                      <span className="text-[10px] font-semibold text-slate-400 uppercase">Subscription</span>
-                      <p className="text-xs font-bold text-[#F28C28] capitalize">
+                      <span className="text-[11px] font-semibold text-slate-500">Subscription</span>
+                      <p className="text-xs font-bold text-[#D97706] capitalize">
                         {t.subscription_status} Pro
                       </p>
                     </div>
@@ -1162,53 +1163,64 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         {activeTab === 'subscriptions' && (
           <div className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              {plans.map((p) => (
+              {plans.map((p, idx) => {
+                const isFeatured = idx === 1 || plans.length === 1;
+                return (
                 <div
                   key={p.id}
-                  className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between"
+                  className={`p-6 rounded-2xl border shadow-sm flex flex-col justify-between transition-all duration-200 hover:shadow-md ${
+                    isFeatured
+                      ? 'bg-gradient-to-br from-[#0E223D] via-[#132D50] to-[#1A3D6B] text-white border-[#234B80]'
+                      : idx === 0
+                        ? 'bg-gradient-to-br from-white via-[#FFFDF9] to-[#FEF4E4] text-slate-900 border-amber-200/80'
+                        : 'bg-gradient-to-br from-white via-[#FAFCFF] to-[#ECF3FF] text-slate-900 border-blue-200/80'
+                  }`}
                 >
                   <div>
-                    <span className="text-[11px] font-extrabold uppercase text-[#F28C28] tracking-widest">
+                    <span className={`text-xs font-extrabold tracking-wide ${isFeatured ? 'text-[#FDBA74]' : 'text-[#D97706]'}`}>
                       {p.name}
                     </span>
-                    <h3 className="text-3xl font-black text-slate-900 mt-2">
+                    <h3 className={`text-3xl font-black mt-2 tabular-nums ${isFeatured ? 'text-white' : 'text-slate-900'}`}>
                       {formatGHS(p.price_monthly)}
-                      <span className="text-xs font-semibold text-slate-400"> / month</span>
+                      <span className={`text-xs font-semibold ${isFeatured ? 'text-slate-300' : 'text-slate-500'}`}> / month</span>
                     </h3>
-                    <p className="text-xs text-slate-500 mt-1">Or {formatGHS(p.price_yearly)} / year</p>
+                    <p className={`text-xs mt-1 tabular-nums ${isFeatured ? 'text-slate-300' : 'text-slate-500'}`}>
+                      Or {formatGHS(p.price_yearly)} / year
+                    </p>
 
-                    <div className="mt-5 space-y-2 text-xs text-slate-600">
+                    <div className={`mt-5 space-y-2 text-xs ${isFeatured ? 'text-slate-200' : 'text-slate-600'}`}>
                       <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                        <CheckCircle2 className={`w-4 h-4 ${isFeatured ? 'text-emerald-300' : 'text-emerald-600'}`} />
                         <span>Max {p.max_branches} Branches</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                        <CheckCircle2 className={`w-4 h-4 ${isFeatured ? 'text-emerald-300' : 'text-emerald-600'}`} />
                         <span>Max {p.max_users} Staff Accounts</span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                        <CheckCircle2 className={`w-4 h-4 ${isFeatured ? 'text-emerald-300' : 'text-emerald-600'}`} />
                         <span>Max {p.max_products} Products</span>
                       </div>
                       {p.features.map((f) => (
                         <div key={f} className="flex items-center gap-2">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                          <CheckCircle2 className={`w-4 h-4 ${isFeatured ? 'text-emerald-300' : 'text-emerald-600'}`} />
                           <span>{f}</span>
                         </div>
                       ))}
                     </div>
                   </div>
 
-                  <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-700">
+                  <div className={`mt-6 pt-4 border-t flex items-center justify-between text-xs ${isFeatured ? 'border-white/15' : 'border-slate-200/70'}`}>
+                    <span className={`font-bold tabular-nums ${isFeatured ? 'text-white' : 'text-slate-700'}`}>
                       {tenants.filter((t) => t.is_active).length} Shops Subscribed
                     </span>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700">
+                    <span className={`font-bold ${isFeatured ? 'text-emerald-300' : 'text-emerald-700'}`}>
                       Active Tier
                     </span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Tenant Subscriptions Table */}
@@ -1395,22 +1407,24 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <span className="text-xs font-bold text-slate-500">Total Supermarket Sales</span>
-                <p className="text-2xl font-black text-slate-900 mt-1">{formatGHS(totalPlatformRevenue)}</p>
-                <p className="text-[11px] text-emerald-600 font-semibold mt-1">Across 12 shops</p>
+              <div className="p-5 rounded-2xl bg-gradient-to-br from-[#0E223D] via-[#132D50] to-[#1A3D6B] text-white border border-[#234B80] shadow-md">
+                <span className="text-xs font-bold text-slate-300">Total Supermarket Sales</span>
+                <p className="text-2xl font-black text-white mt-1 tabular-nums">{formatGHS(totalPlatformRevenue)}</p>
+                <p className="text-[11px] text-[#FDBA74] font-semibold mt-1.5 tabular-nums">
+                  Across {tenants.length} {tenants.length === 1 ? 'shop' : 'shops'}
+                </p>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <span className="text-xs font-bold text-slate-500">Monthly Subscription MRR</span>
-                <p className="text-2xl font-black text-slate-900 mt-1">{formatGHS(tenants.length * 350)}</p>
-                <p className="text-[11px] text-blue-600 font-semibold mt-1">Active monthly billing</p>
+              <div className="p-5 rounded-2xl bg-gradient-to-br from-white via-[#FAFCFF] to-[#EAF2FF] border border-blue-200/80 shadow-sm">
+                <span className="text-xs font-bold text-slate-600">Monthly Subscription MRR</span>
+                <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">{formatGHS(tenants.length * 350)}</p>
+                <p className="text-[11px] text-blue-700 font-semibold mt-1.5">Active monthly billing</p>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <span className="text-xs font-bold text-slate-500">Total Completed Orders</span>
-                <p className="text-2xl font-black text-slate-900 mt-1">{sales.length}</p>
-                <p className="text-[11px] text-purple-600 font-semibold mt-1">100% verified checkout</p>
+              <div className="p-5 rounded-2xl bg-gradient-to-br from-white via-[#F9FEFB] to-[#E6FBF1] border border-emerald-200/80 shadow-sm">
+                <span className="text-xs font-bold text-slate-600">Total Completed Orders</span>
+                <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">{sales.length}</p>
+                <p className="text-[11px] text-emerald-700 font-semibold mt-1.5">100% verified checkout</p>
               </div>
             </div>
           </div>
@@ -1471,28 +1485,32 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="p-4 rounded-xl border border-slate-200 flex items-center justify-between">
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-white to-emerald-50/70 border border-emerald-200/80 shadow-xs flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <Server className="w-5 h-5 text-emerald-600" />
+                  <div className="w-10 h-10 rounded-xl bg-emerald-600/10 border border-emerald-600/20 flex items-center justify-center">
+                    <Server className="w-5 h-5 text-emerald-700" />
+                  </div>
                   <div>
                     <h4 className="font-bold text-xs text-slate-900">API Web Service</h4>
-                    <p className="text-[11px] text-slate-400">Node.js Express Engine</p>
+                    <p className="text-[11px] text-slate-500">Node.js Express Engine</p>
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">
+                <span className="text-emerald-700 text-xs font-bold">
                   Operational
                 </span>
               </div>
 
-              <div className="p-4 rounded-xl border border-slate-200 flex items-center justify-between">
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-white to-sky-50/70 border border-sky-200/80 shadow-xs flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <Zap className="w-5 h-5 text-emerald-600" />
+                  <div className="w-10 h-10 rounded-xl bg-[#102A4C]/10 border border-[#102A4C]/15 flex items-center justify-center">
+                    <Zap className="w-5 h-5 text-[#102A4C]" />
+                  </div>
                   <div>
                     <h4 className="font-bold text-xs text-slate-900">Supabase Realtime</h4>
-                    <p className="text-[11px] text-slate-400">WebSocket Channels</p>
+                    <p className="text-[11px] text-slate-500">WebSocket Channels</p>
                   </div>
                 </div>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold">
+                <span className="text-emerald-700 text-xs font-bold">
                   Active
                 </span>
               </div>
