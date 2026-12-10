@@ -12,6 +12,7 @@ import {navigateTo} from '../lib/navigation';
 import {createAuthProvider} from '../lib/supabaseAdapter';
 import {useAccountSession} from '../lib/useAccountSession';
 import {useCommerceConfig} from '../lib/useCommerceConfig';
+import {isDesktopApp} from '../../../src/lib/printBridge';
 import {validateNewPassword} from '../lib/validation';
 
 /**
@@ -32,6 +33,9 @@ type Phase =
 
 export default function ResetPasswordPage({route}: {route: ParsedRoute}) {
   const {ready: configReady, env: commerceEnv} = useCommerceConfig();
+  // The installed desktop shell signs cashiers in through the POS login, not
+  // the customer account login the website uses.
+  const signInHref = isDesktopApp() ? '/app/login' : '#/login';
   const availability = accountAvailability(COMMERCE, commerceEnv);
   const {loading, account, session} = useAccountSession();
   const [phase, setPhase] = useState<Phase>({status: 'preparing'});
@@ -169,7 +173,7 @@ export default function ResetPasswordPage({route}: {route: ParsedRoute}) {
         title="Choose a new password"
         subtitle="Customer accounts"
         footer={
-          <a href="#/login" className="font-semibold text-amber-700 underline-offset-4 hover:underline">
+          <a href={signInHref} className="font-semibold text-amber-700 underline-offset-4 hover:underline">
             Back to sign in →
           </a>
         }
@@ -179,7 +183,7 @@ export default function ResetPasswordPage({route}: {route: ParsedRoute}) {
           <a href="#/forgot-password" className="text-amber-700 underline-offset-4 hover:underline">
             Request a new reset link →
           </a>
-          <a href="#/login" className="text-navy-700 underline-offset-4 hover:underline">
+          <a href={signInHref} className="text-navy-700 underline-offset-4 hover:underline">
             Sign in →
           </a>
         </div>
@@ -197,7 +201,7 @@ export default function ResetPasswordPage({route}: {route: ParsedRoute}) {
       title="Choose a new password"
       subtitle="Pick a password of at least 8 characters. You will use it the next time you sign in."
       footer={
-        <a href="#/login" className="font-semibold text-amber-700 underline-offset-4 hover:underline">
+        <a href={signInHref} className="font-semibold text-amber-700 underline-offset-4 hover:underline">
           Back to sign in →
         </a>
       }

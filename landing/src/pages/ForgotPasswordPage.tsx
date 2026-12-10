@@ -9,6 +9,7 @@ import {requestPasswordReset} from '../lib/authFlow';
 import {getCommerceAuth} from '../lib/commerceClient';
 import {createAuthProvider} from '../lib/supabaseAdapter';
 import {useCommerceConfig} from '../lib/useCommerceConfig';
+import {isDesktopApp} from '../../../src/lib/printBridge';
 
 /**
  * Password reset — step 1: request a reset link by email.
@@ -17,6 +18,9 @@ import {useCommerceConfig} from '../lib/useCommerceConfig';
 
 export default function ForgotPasswordPage() {
   const {ready: configReady, env: commerceEnv} = useCommerceConfig();
+  // The installed desktop shell signs cashiers in through the POS login, not
+  // the customer account login the website uses.
+  const signInHref = isDesktopApp() ? '/app/login' : '#/login';
   const availability = accountAvailability(COMMERCE, commerceEnv);
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | undefined>(undefined);
@@ -78,7 +82,7 @@ export default function ForgotPasswordPage() {
       subtitle="Enter the email address of your SamTill account and we will send you a link to choose a new password."
       footer={
         <p className="space-x-4">
-          <a href="#/login" className="font-semibold text-amber-700 underline-offset-4 hover:underline">
+          <a href={signInHref} className="font-semibold text-amber-700 underline-offset-4 hover:underline">
             Back to sign in →
           </a>
         </p>
