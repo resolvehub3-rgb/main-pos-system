@@ -7,6 +7,8 @@ import signinBackdropUrl from '../../../../src/assets/images/samtill_signin_back
  */
 
 import {navigateRoute} from '../../lib/navigation';
+import {useHashRoute} from '../../lib/useHashRoute';
+import {isDesktopApp} from '../../../../src/lib/printBridge';
 
 export default function AccountShell({
   title,
@@ -26,15 +28,22 @@ export default function AccountShell({
   variant?: 'default' | 'showcase';
 }) {
   const [backdropFailed, setBackdropFailed] = useState(false);
+  const route = useHashRoute();
+  // The installed desktop shell has no site Nav/Footer around this section, so
+  // the password-recovery screens drop the "back to website" link and fill the
+  // window instead of reserving the band those elements used to occupy.
+  const bare =
+    isDesktopApp() && (route.path === '/forgot-password' || route.path === '/reset-password');
   const widthClass = size === 'wide' ? 'max-w-6xl' : 'max-w-xl';
   const isShowcase = variant === 'showcase';
+  const heightClass = bare ? 'min-h-screen' : 'min-h-[calc(100vh-14rem)]';
 
   return (
     <section
       className={
         isShowcase
-          ? 'relative isolate min-h-[calc(100vh-14rem)] overflow-hidden bg-navy-950 py-14 lg:py-20'
-          : 'min-h-[calc(100vh-14rem)] bg-gradient-to-b from-[#eef3fa]/75 via-slate-50 to-white py-12 lg:py-16'
+          ? `relative isolate ${heightClass} overflow-hidden bg-navy-950 py-14 lg:py-20`
+          : `${heightClass} bg-gradient-to-b from-[#eef3fa]/75 via-slate-50 to-white py-12 lg:py-16`
       }
     >
       {isShowcase && (
@@ -63,22 +72,24 @@ export default function AccountShell({
       )}
 
       <div className={`relative mx-auto ${widthClass} px-4 sm:px-6 lg:px-8`}>
-        <a
-          href="/"
-          onClick={(event) => {
-            event.preventDefault();
-            navigateRoute('/');
-          }}
-          className={
-            isShowcase
-              ? 'inline-flex items-center gap-1.5 text-sm font-semibold text-navy-200 underline-offset-4 transition-colors hover:text-amber-300 hover:underline'
-              : 'inline-flex items-center gap-1.5 text-sm font-semibold text-navy-700 underline-offset-4 transition-colors hover:text-amber-700 hover:underline'
-          }
-        >
-          ← Back to the SamTill website
-        </a>
+        {!bare && (
+          <a
+            href="/"
+            onClick={(event) => {
+              event.preventDefault();
+              navigateRoute('/');
+            }}
+            className={
+              isShowcase
+                ? 'inline-flex items-center gap-1.5 text-sm font-semibold text-navy-200 underline-offset-4 transition-colors hover:text-amber-300 hover:underline'
+                : 'inline-flex items-center gap-1.5 text-sm font-semibold text-navy-700 underline-offset-4 transition-colors hover:text-amber-700 hover:underline'
+            }
+          >
+            ← Back to the SamTill website
+          </a>
+        )}
 
-        <div className="mt-5 max-w-2xl">
+        <div className={bare ? 'max-w-2xl' : 'mt-5 max-w-2xl'}>
           <h1
             className={
               isShowcase

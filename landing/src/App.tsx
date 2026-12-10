@@ -1,5 +1,6 @@
 import {useEffect} from 'react';
 import {initInstallPrompt} from '../../src/lib/pwa';
+import {isDesktopApp} from '../../src/lib/printBridge';
 import About from './components/About';
 import Contact from './components/Contact';
 import DownloadSection from './components/DownloadSection';
@@ -91,6 +92,12 @@ export default function App() {
     ? (route as ParsedRoute & {path: AccountRoute})
     : null;
 
+  // Inside the installed desktop shell the password-recovery screens show only
+  // the task itself: no marketing Nav, no site Footer. The PWA/browser build
+  // keeps both, so the website chrome is untouched outside the .exe.
+  const hideSiteChrome =
+    isDesktopApp() && (route.path === '/forgot-password' || route.path === '/reset-password');
+
   useEffect(() => {
     initInstallPrompt();
   }, []);
@@ -118,13 +125,13 @@ export default function App() {
         Skip to main content
       </a>
 
-      <Nav />
+      {!hideSiteChrome && <Nav />}
 
       <main id="main">
         {accountScreen ? renderAccountScreen(accountScreen) : renderMarketingView(route.path)}
       </main>
 
-      <Footer />
+      {!hideSiteChrome && <Footer />}
     </>
   );
 }
