@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { UserAccount } from '../types';
 import { db } from '../lib/supabaseClient';
+import { isDesktopApp } from '../lib/printBridge';
 import { normalizeGhanaPhone } from '../lib/smsReporting';
 import { isValidCashierPin } from '../lib/pinAuth';
 
@@ -270,18 +271,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-col items-end gap-2">
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>Works online and offline</span>
+          {/* The installed desktop shell has no marketing home to return to,
+              so this header block is hidden inside the .exe only. */}
+          {!isDesktopApp() && (
+            <div className="flex flex-col items-end gap-2">
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span>Works online and offline</span>
+              </div>
+              <a
+                href="/"
+                className="text-xs font-bold text-orange-300 transition-colors hover:text-orange-200"
+              >
+                ← Back to home
+              </a>
             </div>
-            <a
-              href="/"
-              className="text-xs font-bold text-orange-300 transition-colors hover:text-orange-200"
-            >
-              ← Back to home
-            </a>
-          </div>
+          )}
         </div>
       </header>
 
@@ -709,7 +714,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
       {/* Footer */}
       <footer className="relative z-10 py-4 text-center text-xs text-slate-400 border-t border-slate-800/80">
-        &copy; 2026 SamTill POS
+        &copy; 2026 SamTill POS --- Version 1.0.2
       </footer>
     </div>
   );
